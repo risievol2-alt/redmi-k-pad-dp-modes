@@ -1,0 +1,86 @@
+#!/system/bin/sh
+# apply.sh <profile> [node_dir]
+# profile: native 或 profiles/dtd/<name>.dtd 里的任意档位
+MODDIR=${MODDIR:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}
+. "$MODDIR/bin/common.sh"
+
+P="$1"
+[ -n "$2" ] && NODE="$2" && OVERRIDE="$NODE/edid_override"
+
+ensure_dirs
+ensure_debugfs
+
+case "$P" in
+  "")
+    echo "用法: apply.sh <档位|native>"
+    exit 2
+    ;;
+  native)
+    if [ ! -e "$OVERRIDE" ]; then
+      echo "ERR: $OVERRIDE 不存在（debugfs 未挂载或 DP 未注册）"
+      exit 3
+    fi
+    clear_override || { echo "ERR: 清除 edid_override 失败"; exit 7; }
+    echo "native" > "$DATA/current_profile"
+    # 尝试顺手刷新一次真实 EDID 缓存（不阻断恢复）
+    if [ -w "$DRM/status" ]; then
+      echo detect > "$DRM/status" 2>/dev/null || true
+    fi
+    sleep 0.1
+    if capture_real_edid 0; then
+      echo "OK: 已恢复原厂 EDID（已清除覆盖，识别设备 $CAPTURED_FP / ${CAPTURED_SIZE}B）"
+    else
+      echo "OK: 已恢复原厂 EDID（已清除覆盖）"
+    fi
+    echo "提示：拔插一次 HDMI 线生效（DP 只在热插拔时重读 EDID）"
+    exit 0
+    ;;
+esac
+
+[ -e "$OVERRIDE" ] || { echo "ERR: $OVERRIDE 不存在（debugfs 未挂载或 DP 未注册）"; exit 3; }
+
+# 自动读取当前显示设备的真实 EDID 作为基准（免手动采集）
+capture_real_edid 0
+_cap_rc=$?
+if [ "$_cap_rc" -eq 0 ]; then
+  BASE_MSG="自动采集设备 $CAPTURED_FP（${CAPTURED_SIZE} 字节）"
+elif [ -s "$ORIG" ] && is_valid_edid "$ORIG"; then
+  _fp=$(edid_fingerprint "$ORIG")
+  BASE_MSG="沿用缓存基准 ${_fp}（内核未重读 DDC，若刚换新设备请先切 native 拔插一次）"
+else
+  if [ "$_cap_rc" -eq 10 ]; then
+    echo "ERR: 内核仍返回旧覆盖值，请先拔插一次 HDMI 线让系统读取新设备 EDID"
+  else
+    echo "ERR: 未检测到外接显示设备 EDID，请确认 HDMI/DP 已连接"
+  fi
+  exit 4
+fi
+
+sum128() {
+  od -An -tu1 -v -N 128 "$1" | tr -s ' \n' '  ' | awk '{for(i=1;i<=NF;i++)t+=$i} END{print t%256}'
+}
+
+build() {
+  DTD="$MODDIR/profiles/dtd/$1.dtd"
+  [ -s "$DTD" ] || return 1
+  head -c 54 "$ORIG" > "$DATA/edid_new.bin" || return 1
+  cat "$DTD" >> "$DATA/edid_new.bin" || return 1
+  tail -c +73 "$ORIG" >> "$DATA/edid_new.bin" || return 1
+  s=$(od -An -tu1 -v -N 127 "$DATA/edid_new.bin" | tr -s ' \n' '  ' | awk '{for(i=1;i<=NF;i++)t+=$i} END{print t%256}')
+  cs=$(( (256 - s) % 256 ))
+  oct=$(printf '%03o' "$cs")
+  printf "\\$oct" | dd of="$DATA/edid_new.bin" bs=1 seek=127 count=1 conv=notrunc 2>/dev/null
+  [ "$(sum128 "$DATA/edid_new.bin")" = "0" ] || return 2
+}
+
+build "$P" || { echo "ERR: 未知档位或生成失败: $P"; exit 6; }
+
+cat "$DATA/edid_new.bin" > "$OVERRIDE" || { echo "ERR: 写 edid_override 失败"; exit 7; }
+_new_size=$(wc -c < "$DATA/edid_new.bin" 2>/dev/null | tr -d ' ')
+_new_md5=$(edid_md5 "$DATA/edid_new.bin")
+echo "$P" > "$DATA/current_profile"
+echo "1" > "$DATA/override_active"
+echo "$_new_md5" > "$DATA/last_override_md5"
+echo "OK: 已切换到 $P （${_new_size} 字节, md5 $_new_md5）"
+echo "基准: $BASE_MSG"
+echo "提示：拔插一次 HDMI 线生效（DP 只在热插拔时重读 EDID）"
