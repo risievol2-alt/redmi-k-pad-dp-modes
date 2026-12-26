@@ -7,6 +7,8 @@ CUR=$(cat "$DATA/current_profile" 2>/dev/null)
 [ -n "$CUR" ] || CUR=native
 OV=false
 [ -f "$DATA/override_active" ] && OV=true
+_ov_bytes=$(override_size)
+[ "${_ov_bytes:-0}" -gt 0 ] && OV=true
 
 TARGET=""
 SRC="none"

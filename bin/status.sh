@@ -4,8 +4,11 @@ MODDIR=${MODDIR:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}
 
 CUR=$(cat "$DATA/current_profile" 2>/dev/null)
 [ -n "$CUR" ] || CUR=native
+OV_BYTES=$(override_size)
 OV_STATE="未覆盖（原厂）"
-[ -f "$DATA/override_active" ] && OV_STATE="覆盖中"
+if [ -f "$DATA/override_active" ] || [ "${OV_BYTES:-0}" -gt 0 ]; then
+  OV_STATE="覆盖中（${OV_BYTES:-0} 字节）"
+fi
 SINK=$(cat "$DATA/current_sink" 2>/dev/null)
 [ -n "$SINK" ] || SINK="（未记录）"
 

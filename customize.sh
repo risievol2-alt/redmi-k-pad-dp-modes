@@ -3,7 +3,7 @@ SKIPUNZIP=0
 MODDIR=${MODPATH}
 DATA=/data/adb/kpad_dp_modes
 
-ui_print "- K Pad DP 档位解锁 v1.3.0（免手动采集）"
+ui_print "- K Pad DP 档位解锁 v1.3.1（免手动采集）"
 mkdir -p "$DATA" "$DATA/bases" "$DATA/log"
 
 [ -s "$DATA/current_profile" ] || echo native > "$DATA/current_profile"

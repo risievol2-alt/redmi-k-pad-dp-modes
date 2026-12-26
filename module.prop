@@ -1,6 +1,6 @@
 id=kpad_dp_modes
 name=K Pad DP 档位解锁 (DP Mode Unlock)
-version=v1.3.0
-versionCode=10300
+version=v1.3.1
+versionCode=10301
 author=YG
 description=免手动采集 EDID 覆盖：自动读取当前显示器/采集卡真实 EDID 并缓存，动态识别已声明档位，把外接 HDMI/DP 首选时序换成 1080p120 / 1440p60 / 4K30 等。不改系统分区。

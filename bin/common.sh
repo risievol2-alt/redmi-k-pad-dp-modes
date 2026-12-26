@@ -55,18 +55,30 @@ edid_fingerprint() {
 }
 
 # 清除 debugfs edid_override，恢复内核读取真实 EDID
+# 注意：K Pad 内核不接受带换行的 "reset\n"（会返回 rc=1），必须使用无换行的 "reset" 或空截断
 clear_override() {
   ensure_debugfs
   if [ -e "$OVERRIDE" ]; then
-    # Linux DRM debugfs 支持 "reset" 或空写入清除覆盖
-    if ! printf 'reset\n' > "$OVERRIDE" 2>/dev/null; then
-      if ! : > "$OVERRIDE" 2>/dev/null; then
-        return 1
-      fi
+    printf 'reset' > "$OVERRIDE" 2>/dev/null || : > "$OVERRIDE" 2>/dev/null || return 1
+    _left=$(wc -c < "$OVERRIDE" 2>/dev/null | tr -d ' ')
+    if [ "${_left:-0}" -gt 0 ]; then
+      : > "$OVERRIDE" 2>/dev/null || return 1
     fi
+    _left=$(wc -c < "$OVERRIDE" 2>/dev/null | tr -d ' ')
+    [ "${_left:-0}" -eq 0 ] || return 1
   fi
   rm -f "$DATA/override_active" "$DATA/last_override_md5"
   return 0
+}
+
+# 读取内核当前 edid_override 的实际字节数（>0 表示仍在覆盖中）
+override_size() {
+  ensure_debugfs
+  if [ -r "$OVERRIDE" ]; then
+    wc -c < "$OVERRIDE" 2>/dev/null | tr -d ' '
+  else
+    echo 0
+  fi
 }
 
 # 尝试自动读取当前连接设备的真实 EDID 并更新缓存（避免把覆盖值误存为真实值）
@@ -81,6 +93,8 @@ capture_real_edid() {
   _old_ov_md5=$(cat "$DATA/last_override_md5" 2>/dev/null)
   _ov_active=0
   [ -f "$DATA/override_active" ] && _ov_active=1
+  _ov_bytes=$(override_size)
+  [ "${_ov_bytes:-0}" -gt 0 ] && _ov_active=1
 
   # 第一次直接尝试读取
   rm -f "$_tmp"
