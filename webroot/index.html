@@ -21,8 +21,10 @@
   button span{font-size:11px;color:#9aa0a6}
   .badge{font-size:10px;padding:2px 6px;border-radius:999px;background:#1e3a5f;color:#93c5fd;font-weight:600}
   .badge.live{background:#14532d;color:#86efac}
+  .badge.auto{background:#4c1d95;color:#ddd6fe}
   .badge.cur{background:#1d4ed8;color:#dbeafe}
-  .warn{color:#f59e0b}
+  .empty{padding:12px;border-radius:12px;background:#161619;border:1px dashed #333;font-size:12px;color:#9aa0a6}
+  .note{font-size:11px;color:#9aa0a6;margin:8px 0 0}
   #out{margin-top:14px;padding:12px;border-radius:12px;background:#1a1a1d;font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;min-height:80px}
 </style>
 </head>
@@ -30,10 +32,9 @@
 <h1>K Pad DP 档位解锁</h1>
 <p class="sub" id="cap">接口检测中…</p>
 <div class="card" id="sink">正在识别当前显示设备…</div>
-<h2 id="h1">当前设备已声明档位（安全）</h2>
+<h2 id="h1">当前设备可用档位</h2>
 <div class="grid" id="g1"></div>
-<h2 id="h2" class="warn">未声明档位（实验，可能黑屏）</h2>
-<div class="grid" id="g2"></div>
+<p class="note" id="filt"></p>
 <h2>工具与恢复</h2>
 <div class="grid" id="g3"></div>
 <div id="out">就绪</div>
@@ -41,35 +42,35 @@
 (function(){
   "use strict";
   var MOD = "/data/adb/modules/kpad_dp_modes";
-  var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink");
+  var MAX_PCLK_MHZ = 300;
+  var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink"), FILT = document.getElementById("filt");
   var busy = false, seq = 0, currentProfile = "native";
   var MODES = [
-    {p:"2160p30", k:"3840x2160@30", t:"3840×2160 @30", s:"297 MHz · 4K30"},
-    {p:"2160p25", k:"3840x2160@25", t:"3840×2160 @25", s:"247.5 MHz · 4K25"},
-    {p:"2160p24", k:"3840x2160@24", t:"3840×2160 @24", s:"237.6 MHz · 4K24"},
-    {p:"dci2160p30", k:"4096x2160@30", t:"4096×2160 @30", s:"297 MHz · DCI 4K30"},
-    {p:"1440p60", k:"2560x1440@60", t:"2560×1440 @60", s:"241.7 MHz · 2K60"},
-    {p:"1440p50", k:"2560x1440@50", t:"2560×1440 @50", s:"201.42 MHz · 2K50"},
-    {p:"1440p30", k:"2560x1440@30", t:"2560×1440 @30", s:"120.85 MHz · 2K30"},
-    {p:"1200p60", k:"1920x1200@60", t:"1920×1200 @60", s:"154.13 MHz · 16:10"},
-    {p:"1080p120", k:"1920x1080@120", t:"1920×1080 @120", s:"297 MHz · 帧率上限"},
-    {p:"1080p100", k:"1920x1080@100", t:"1920×1080 @100", s:"247.5 MHz · 高刷"},
-    {p:"1080p60", k:"1920x1080@60", t:"1920×1080 @60", s:"148.5 MHz · 标准"},
-    {p:"1080p50", k:"1920x1080@50", t:"1920×1080 @50", s:"123.75 MHz · 50Hz"},
-    {p:"1080p24", k:"1920x1080@24", t:"1920×1080 @24", s:"59.4 MHz · 电影帧率"},
-    {p:"720p60", k:"1280x720@60", t:"1280×720 @60", s:"74.25 MHz · 720p60"},
-    {p:"720p50", k:"1280x720@50", t:"1280×720 @50", s:"61.88 MHz · 720p50"},
-    {p:"720p120", k:"1280x720@120", t:"1280×720 @120", s:"148.5 MHz · 720p120"},
-    {p:"uw1080p60", k:"2560x1080@60", t:"2560×1080 @60", s:"186.98 MHz · 21:9"},
-    {p:"uw1440p30", k:"3440x1440@30", t:"3440×1440 @30", s:"159.95 MHz · 21:9"},
-    {p:"uw1600p30", k:"3840x1600@30", t:"3840×1600 @30", s:"223.08 MHz · 宽屏"},
-    {p:"uw1080dw60", k:"3840x1080@60", t:"3840×1080 @60", s:"288.9 MHz · 双宽"},
-    {p:"1024p60", k:"1280x1024@60", t:"1280×1024 @60", s:"91.24 MHz · 5:4"},
-    {p:"768p60", k:"1024x768@60", t:"1024×768 @60", s:"65 MHz · 4:3"},
-    {p:"600p60", k:"800x600@60", t:"800×600 @60", s:"39.79 MHz · 4:3"},
-    {p:"480p60", k:"640x480@60", t:"640×480 @60", s:"25.2 MHz · 4:3"}
+    {p:"2160p30", k:"3840x2160@30", t:"3840×2160 @30", mhz:297, s:"297 MHz · 4K30"},
+    {p:"2160p25", k:"3840x2160@25", t:"3840×2160 @25", mhz:247.5, s:"247.5 MHz · 4K25"},
+    {p:"2160p24", k:"3840x2160@24", t:"3840×2160 @24", mhz:237.6, s:"237.6 MHz · 4K24"},
+    {p:"dci2160p30", k:"4096x2160@30", t:"4096×2160 @30", mhz:297, s:"297 MHz · DCI 4K30"},
+    {p:"1440p60", k:"2560x1440@60", t:"2560×1440 @60", mhz:241.7, s:"241.7 MHz · 2K60"},
+    {p:"1440p50", k:"2560x1440@50", t:"2560×1440 @50", mhz:201.42, s:"201.42 MHz · 2K50"},
+    {p:"1440p30", k:"2560x1440@30", t:"2560×1440 @30", mhz:120.85, s:"120.85 MHz · 2K30"},
+    {p:"1200p60", k:"1920x1200@60", t:"1920×1200 @60", mhz:154.13, s:"154.13 MHz · 16:10"},
+    {p:"1080p120", k:"1920x1080@120", t:"1920×1080 @120", mhz:297, s:"297 MHz · 帧率上限"},
+    {p:"1080p100", k:"1920x1080@100", t:"1920×1080 @100", mhz:247.5, s:"247.5 MHz · 高刷"},
+    {p:"1080p60", k:"1920x1080@60", t:"1920×1080 @60", mhz:148.5, s:"148.5 MHz · 标准"},
+    {p:"1080p50", k:"1920x1080@50", t:"1920×1080 @50", mhz:123.75, s:"123.75 MHz · 50Hz"},
+    {p:"1080p24", k:"1920x1080@24", t:"1920×1080 @24", mhz:59.4, s:"59.4 MHz · 电影帧率"},
+    {p:"720p60", k:"1280x720@60", t:"1280×720 @60", mhz:74.25, s:"74.25 MHz · 720p60"},
+    {p:"720p50", k:"1280x720@50", t:"1280×720 @50", mhz:61.88, s:"61.88 MHz · 720p50"},
+    {p:"720p120", k:"1280x720@120", t:"1280×720 @120", mhz:148.5, s:"148.5 MHz · 720p120"},
+    {p:"uw1080p60", k:"2560x1080@60", t:"2560×1080 @60", mhz:186.98, s:"186.98 MHz · 21:9"},
+    {p:"uw1440p30", k:"3440x1440@30", t:"3440×1440 @30", mhz:159.95, s:"159.95 MHz · 21:9"},
+    {p:"uw1600p30", k:"3840x1600@30", t:"3840×1600 @30", mhz:223.08, s:"223.08 MHz · 宽屏"},
+    {p:"uw1080dw60", k:"3840x1080@60", t:"3840×1080 @60", mhz:288.9, s:"288.9 MHz · 双宽"},
+    {p:"1024p60", k:"1280x1024@60", t:"1280×1024 @60", mhz:91.24, s:"91.24 MHz · 5:4"},
+    {p:"768p60", k:"1024x768@60", t:"1024×768 @60", mhz:65, s:"65 MHz · 4:3"},
+    {p:"600p60", k:"800x600@60", t:"800×600 @60", mhz:39.79, s:"39.79 MHz · 4:3"},
+    {p:"480p60", k:"640x480@60", t:"640×480 @60", mhz:25.2, s:"25.2 MHz · 4:3"}
   ];
-  var DEFAULT_SAFE = {"2160p30":1,"2160p25":1,"2160p24":1,"1080p60":1,"1080p50":1,"1080p24":1,"720p60":1,"720p50":1};
 
   function api(){ return window.ksu || window.kernelsu || window.KernelSU || null; }
   function show(t){ OUT.textContent = (t===undefined||t===null||t==="") ? "(无输出)" : String(t); }
@@ -89,24 +90,72 @@
     });
   }
 
-  function renderModes(declaredSet, hasDevice){
-    var g1 = document.getElementById("g1"), g2 = document.getElementById("g2");
-    g1.innerHTML = ""; g2.innerHTML = "";
-    var c1 = 0, c2 = 0;
+  function makeBtn(p, title, sub, badges){
+    var b = document.createElement("button");
+    b.setAttribute("data-p", p);
+    if (p === currentProfile) b.className = "active";
+    var bh = "";
+    if (p === currentProfile) bh += '<em class="badge cur">当前</em> ';
+    bh += badges;
+    b.innerHTML = "<b><span>" + title + "</span><span>" + bh + "</span></b><span>" + sub + "</span>";
+    return b;
+  }
+
+  function renderModes(info){
+    var g1 = document.getElementById("g1");
+    g1.innerHTML = "";
+    FILT.textContent = "";
+    var hasDevice = info && (info.source === "live" || info.source === "cached");
+    if (!hasDevice) {
+      document.getElementById("h1").textContent = "当前设备可用档位";
+      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会自动列出该设备可用的全部档位。</div>';
+      return;
+    }
+
+    var declaredSet = {};
+    (info.modes || []).forEach(function(k){ declaredSet[k] = 1; });
+
+    var items = [];
+    var seenKey = {};
+    var filteredHigh = 0;
+
+    // 1. 内置 24 个模板中，当前设备 EDID 已声明的档位
     MODES.forEach(function(it){
-      var isSafe = hasDevice ? !!declaredSet[it.k] : !!DEFAULT_SAFE[it.p];
-      var b = document.createElement("button");
-      b.setAttribute("data-p", it.p);
-      if (it.p === currentProfile) b.className = "active";
-      var badges = "";
-      if (it.p === currentProfile) badges += '<em class="badge cur">当前</em> ';
-      if (hasDevice && isSafe) badges += '<em class="badge live">EDID 已声明</em>';
-      b.innerHTML = "<b><span>" + it.t + "</span><span>" + badges + "</span></b><span>" + it.s + "</span>";
-      if (isSafe) { g1.appendChild(b); c1++; }
-      else { g2.appendChild(b); c2++; }
+      if (declaredSet[it.k]) {
+        seenKey[it.k] = 1;
+        items.push({p:it.p, t:it.t, s:it.s, w:parseInt(it.k.split("x")[0],10), h:parseInt(it.k.split("x")[1],10), fps:parseInt(it.k.split("@")[1],10), badge:'<em class="badge live">EDID 已声明</em>'});
+      }
     });
-    document.getElementById("h1").textContent = (hasDevice ? "当前设备已声明档位（" : "常用安全档位（") + c1 + "）";
-    document.getElementById("h2").textContent = (hasDevice ? "未声明档位（实验，可能黑屏 · " : "扩展/实验档位（") + c2 + "）";
+
+    // 2. 从当前设备 EDID 动态提取出的、不在内置 24 个中的自带 DTD 档位
+    (info.dtds || []).forEach(function(d){
+      if (seenKey[d.k]) return;
+      if (d.mhz > MAX_PCLK_MHZ) { filteredHigh++; return; }
+      seenKey[d.k] = 1;
+      items.push({p:"auto_" + d.k, t:d.w + "×" + d.h + " @" + d.fps, s:d.mhz + " MHz · 设备自带 DTD", w:d.w, h:d.h, fps:d.fps, badge:'<em class="badge auto">动态提取</em>'});
+    });
+
+    // 统计被过滤掉的 >300MHz 的 VIC 声明模式（如 4K50/4K60）
+    (info.modes || []).forEach(function(k){
+      if (k === "3840x2160@50" || k === "3840x2160@60" || k === "3840x2160@100" || k === "3840x2160@120") filteredHigh++;
+    });
+
+    // 按分辨率和刷新率从高到低排序
+    items.sort(function(a, b){
+      return (b.w*b.h - a.w*a.h) || (b.fps - a.fps);
+    });
+
+    document.getElementById("h1").textContent = "当前设备可用档位（" + items.length + "）";
+    if (items.length === 0) {
+      g1.innerHTML = '<div class="empty">当前设备 EDID 未匹配到 300 MHz 以内的可用档位，可直接使用「恢复原厂 EDID」。</div>';
+    } else {
+      items.forEach(function(it){
+        g1.appendChild(makeBtn(it.p, it.t, it.s, it.badge));
+      });
+    }
+    if (filteredHigh > 0) {
+      FILT.textContent = "已自动隐藏超出 2-lane HBR2 / 300 MHz 常规上限的模式（" + filteredHigh + " 项）。";
+    }
     var nat = document.querySelector('button[data-p="native"]');
     if (nat) nat.className = (currentProfile === "native") ? "active" : "";
   }
@@ -116,9 +165,8 @@
     box.innerHTML = "";
     [
       {p:"native", t:"恢复原厂 EDID（清除覆盖）", s:"自动让内核读取当前显示设备的原生 EDID"},
-      {p:"__capture", t:"重新读取当前设备 EDID", s:"换显示器/采集卡后可点此立即刷新缓存与档位列表"},
+      {p:"__capture", t:"重新读取当前设备 EDID", s:"换显示器/采集卡后可点此立即刷新缓存与可用档位"},
       {p:"__bases", t:"查看已缓存设备", s:"列出历史自动缓存过的显示器/采集卡基准"},
-      {p:"__list", t:"列出全部档位", s:"含当前档位标记"},
       {p:"__status", t:"查看当前状态", s:"档位 / 覆盖状态 / 首选模式 / 设备指纹"}
     ].forEach(function(it){
       var b = document.createElement("button");
@@ -133,14 +181,12 @@
       var info = null;
       try { info = JSON.parse(raw.trim()); } catch(e){}
       if (!info) {
-        SINK.innerHTML = "暂未解析到设备 EDID（可接入设备后点「重新读取当前设备 EDID」）";
-        renderModes({}, false);
+        SINK.innerHTML = "暂未解析到设备 EDID（接入设备后点「重新读取当前设备 EDID」）";
+        renderModes(null);
         return;
       }
       currentProfile = info.profile || "native";
       var hasDevice = info.source === "live" || info.source === "cached";
-      var set = {};
-      (info.modes || []).forEach(function(k){ set[k] = 1; });
       if (hasDevice) {
         var srcLabel = info.source === "live" ? "实时读取" : "使用缓存";
         var namePart = info.name ? " · " + info.name : "";
@@ -148,9 +194,9 @@
           "来源：" + srcLabel + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
           (info.override ? "（覆盖中）" : "（未覆盖）");
       } else {
-        SINK.innerHTML = "未检测到外接显示设备 EDID（接入 HDMI/DP 后切换档位会自动采集）";
+        SINK.innerHTML = "未检测到外接显示设备 EDID（接入 HDMI/DP 后会自动读取）";
       }
-      renderModes(set, hasDevice);
+      renderModes(info);
     });
   }
 
@@ -165,12 +211,11 @@
     setBusy(true); show("执行中…");
     var cmd;
     if (p === "__status") cmd = "sh " + MOD + "/bin/status.sh";
-    else if (p === "__list") cmd = "sh " + MOD + "/action.sh --list";
     else if (p === "__capture") cmd = "sh " + MOD + "/bin/capture.sh";
     else if (p === "__bases") cmd = "sh " + MOD + "/bin/base.sh list";
     else cmd = "sh " + MOD + "/action.sh --set " + p;
     sh(cmd).then(function(t){
-      if (p === "__status" || p === "__list" || p === "__bases") return t;
+      if (p === "__status" || p === "__bases") return t;
       return loadInfo().then(function(){
         return sh("sh " + MOD + "/bin/status.sh").then(function(s){ return t + "\n\n" + s; });
       });
@@ -184,10 +229,10 @@
   });
 
   renderExtra();
-  renderModes({}, false);
+  renderModes(null);
   (function init(){
     var a = api();
-    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · 免手动采集 · 切换后拔插一次 HDMI 线生效";
+    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · 仅显示当前设备可用档位 · 切换后拔插一次生效";
     loadInfo().then(function(){ return sh("sh " + MOD + "/bin/status.sh"); }).then(function(t){ show(t); });
   })();
 })();

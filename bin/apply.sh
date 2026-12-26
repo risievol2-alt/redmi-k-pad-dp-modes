@@ -61,8 +61,14 @@ sum128() {
 }
 
 build() {
+  case "$1" in
+    */*|*..*) return 1 ;;
+  esac
   DTD="$MODDIR/profiles/dtd/$1.dtd"
+  [ -s "$DTD" ] || DTD="$DATA/auto_dtd/$1.dtd"
   [ -s "$DTD" ] || return 1
+  _dsz=$(wc -c < "$DTD" 2>/dev/null | tr -d ' ')
+  [ "$_dsz" = "18" ] || return 1
   head -c 54 "$ORIG" > "$DATA/edid_new.bin" || return 1
   cat "$DTD" >> "$DATA/edid_new.bin" || return 1
   tail -c +73 "$ORIG" >> "$DATA/edid_new.bin" || return 1
