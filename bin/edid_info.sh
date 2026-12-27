@@ -48,8 +48,9 @@ _fp=$(edid_fingerprint "$TARGET")
 _md5=$(edid_md5 "$TARGET")
 
 # 检测当前 K Pad 实际可用像素时钟上限（MHz）
+# 默认 2lane (360 MHz) 最稳定；auto 模式仅在 dmesg 尚未被冲掉时读取实时 bandwidth
 LANE_MODE=$(cat "$DATA/lane_mode" 2>/dev/null)
-[ -n "$LANE_MODE" ] || LANE_MODE=auto
+[ -n "$LANE_MODE" ] || LANE_MODE=2lane
 MAX_PCLK=360
 BW_SRC="default"
 case "$LANE_MODE" in
@@ -61,14 +62,18 @@ case "$LANE_MODE" in
     MAX_PCLK=644
     BW_SRC="manual"
     ;;
-  *)
-    LANE_MODE=auto
+  auto)
     _bw_khz=$(dmesg 2>/dev/null | awk -F'bandwidth:' '/\[DPTX\].*bandwidth:[0-9]+/{v=$2; sub(/[^0-9].*/,"",v); last=v} END{print last}')
     if [ -n "$_bw_khz" ] && [ "$_bw_khz" -gt 0 ] 2>/dev/null; then
       MAX_PCLK=$(( _bw_khz / 1000 ))
       [ "$MAX_PCLK" -gt 644 ] && MAX_PCLK=644
       BW_SRC="dmesg"
     fi
+    ;;
+  *)
+    LANE_MODE=2lane
+    MAX_PCLK=360
+    BW_SRC="default"
     ;;
 esac
 

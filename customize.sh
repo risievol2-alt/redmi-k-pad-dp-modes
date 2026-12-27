@@ -3,7 +3,7 @@ SKIPUNZIP=0
 MODDIR=${MODPATH}
 DATA=/data/adb/kpad_dp_modes
 
-ui_print "- K Pad DP 档位解锁 v1.5.2（动态带宽上限检测）"
+ui_print "- K Pad DP 档位解锁 v1.5.3（稳定切换与带宽默认值修复）"
 mkdir -p "$DATA" "$DATA/bases" "$DATA/log"
 
 [ -s "$DATA/current_profile" ] || echo native > "$DATA/current_profile"

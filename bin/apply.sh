@@ -39,21 +39,28 @@ esac
 
 [ -e "$OVERRIDE" ] || { echo "ERR: $OVERRIDE 不存在（debugfs 未挂载或 DP 未注册）"; exit 3; }
 
-# 自动读取当前显示设备的真实 EDID 作为基准（免手动采集）
-capture_real_edid 0
-_cap_rc=$?
-if [ "$_cap_rc" -eq 0 ]; then
-  BASE_MSG="自动采集设备 $CAPTURED_FP（${CAPTURED_SIZE} 字节）"
-elif [ -s "$ORIG" ] && is_valid_edid "$ORIG"; then
-  _fp=$(edid_fingerprint "$ORIG")
-  BASE_MSG="沿用缓存基准 ${_fp}（内核未重读 DDC，若刚换新设备请先切 native 拔插一次）"
-else
-  if [ "$_cap_rc" -eq 10 ]; then
-    echo "ERR: 内核仍返回旧覆盖值，请先拔插一次 HDMI 线让系统读取新设备 EDID"
+# 仅在当前未覆盖（override_size==0）或尚无基准时才自动采集真实 EDID；
+# 已在覆盖状态下切换档位时直接复用已保存基准 $ORIG，避免中途清覆盖触发状态抖动
+_ov_bytes=$(override_size)
+if [ "${_ov_bytes:-0}" -eq 0 ] || [ ! -s "$ORIG" ] || ! is_valid_edid "$ORIG"; then
+  capture_real_edid 0
+  _cap_rc=$?
+  if [ "$_cap_rc" -eq 0 ]; then
+    BASE_MSG="自动采集设备 $CAPTURED_FP（${CAPTURED_SIZE} 字节）"
+  elif [ -s "$ORIG" ] && is_valid_edid "$ORIG"; then
+    _fp=$(edid_fingerprint "$ORIG")
+    BASE_MSG="沿用缓存基准 ${_fp}（内核未重读 DDC，若刚换新设备请先切 native 拔插一次）"
   else
-    echo "ERR: 未检测到外接显示设备 EDID，请确认 HDMI/DP 已连接"
+    if [ "$_cap_rc" -eq 10 ]; then
+      echo "ERR: 内核仍返回旧覆盖值，请先拔插一次 HDMI 线让系统读取新设备 EDID"
+    else
+      echo "ERR: 未检测到外接显示设备 EDID，请确认 HDMI/DP 已连接"
+    fi
+    exit 4
   fi
-  exit 4
+else
+  _fp=$(edid_fingerprint "$ORIG")
+  BASE_MSG="沿用当前设备基准 ${_fp}（若已更换显示设备请先切 native 拔插一次）"
 fi
 
 sum128() {
