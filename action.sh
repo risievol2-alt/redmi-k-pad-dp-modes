@@ -17,6 +17,20 @@ case "$1" in
     [ "$CUR" = "native" ] && echo "  * native (原厂 EDID，自动清除覆盖)" || echo "    native (原厂 EDID，自动清除覆盖)"
     exit 0
     ;;
+  --lane)
+    case "$2" in
+      auto|2lane|4lane)
+        mkdir -p "$DATA"
+        echo "$2" > "$DATA/lane_mode"
+        echo "OK: 带宽检测模式已切换为 $2"
+        exit 0
+        ;;
+      *)
+        echo "用法: action.sh --lane <auto|2lane|4lane>"
+        exit 2
+        ;;
+    esac
+    ;;
   --set)
     [ -n "$2" ] || { echo "用法: action.sh --set <名字>"; exit 2; }
     NEXT="$2"

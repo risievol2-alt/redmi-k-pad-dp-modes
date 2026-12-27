@@ -47,11 +47,37 @@ _size=$(wc -c < "$TARGET" 2>/dev/null | tr -d ' ')
 _fp=$(edid_fingerprint "$TARGET")
 _md5=$(edid_md5 "$TARGET")
 
+# 检测当前 K Pad 实际可用像素时钟上限（MHz）
+LANE_MODE=$(cat "$DATA/lane_mode" 2>/dev/null)
+[ -n "$LANE_MODE" ] || LANE_MODE=auto
+MAX_PCLK=360
+BW_SRC="default"
+case "$LANE_MODE" in
+  2lane)
+    MAX_PCLK=360
+    BW_SRC="manual"
+    ;;
+  4lane)
+    MAX_PCLK=644
+    BW_SRC="manual"
+    ;;
+  *)
+    LANE_MODE=auto
+    _bw_khz=$(dmesg 2>/dev/null | awk -F'bandwidth:' '/\[DPTX\].*bandwidth:[0-9]+/{v=$2; sub(/[^0-9].*/,"",v); last=v} END{print last}')
+    if [ -n "$_bw_khz" ] && [ "$_bw_khz" -gt 0 ] 2>/dev/null; then
+      MAX_PCLK=$(( _bw_khz / 1000 ))
+      [ "$MAX_PCLK" -gt 644 ] && MAX_PCLK=644
+      BW_SRC="dmesg"
+    fi
+    ;;
+esac
+
 mkdir -p "$DATA/auto_dtd"
 rm -f "$DATA/auto_dtd"/*.dtd 2>/dev/null
 
 _raw=$(od -An -tu1 -v "$TARGET" 2>/dev/null | awk \
-  -v src="$SRC" -v prof="$CUR" -v ov="$OV" -v sz="$_size" -v fp="$_fp" -v md5="$_md5" '
+  -v src="$SRC" -v prof="$CUR" -v ov="$OV" -v sz="$_size" -v fp="$_fp" -v md5="$_md5" \
+  -v maxp="$MAX_PCLK" -v lmode="$LANE_MODE" -v bwsrc="$BW_SRC" '
 function json_escape(s,   r) {
   r = s
   gsub(/\\/, "\\\\", r)
@@ -240,8 +266,8 @@ END {
     printf "DTD|auto_%s|%s\n", m_k[i], m_oct[i]
   }
   # 输出 JSON（前缀 JSON|）
-  printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"modes\":[",
-    src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name)
+  printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"max_pclk\":%d,\"lane_mode\":\"%s\",\"bw_src\":\"%s\",\"modes\":[",
+    src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name), maxp, json_escape(lmode), json_escape(bwsrc)
   for (i = 1; i <= nm; i++) {
     printf "%s{\"p\":\"auto_%s\",\"k\":\"%s\",\"w\":%d,\"h\":%d,\"fps\":%d,\"mhz\":%.2f,\"src\":\"%s\"}",
       (i>1?",":""), json_escape(m_k[i]), json_escape(m_k[i]), m_w[i], m_h[i], m_fps[i], m_pclk[i]/100.0, m_origin[i]

@@ -12,8 +12,11 @@
   h2.ok{color:#86efac}
   h2.unavail{color:#71717a}
   .sub{font-size:12px;color:#9aa0a6;margin:0 0 8px}
-  .card{padding:10px 12px;border-radius:12px;background:#161619;border:1px solid #2a2a2f;font-size:12px;line-height:1.6;margin-bottom:10px}
+  .card{padding:10px 12px;border-radius:12px;background:#161619;border:1px solid #2a2a2f;font-size:12px;line-height:1.6;margin-bottom:8px}
   .card b{color:#fff}
+  .seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px}
+  .seg button{padding:8px 6px;border-radius:10px;text-align:center;font-size:12px;border:1px solid #333;background:#18181b;color:#a1a1aa}
+  .seg button.active{border-color:#3b82f6;background:#172236;color:#dbeafe;font-weight:600}
   .grid{display:grid;gap:8px}
   button{padding:12px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#eee;font-size:14px;text-align:left;transition:border-color .15s,background .15s}
   button:active{background:#2c2c2e}
@@ -37,6 +40,11 @@
 <h1>K Pad DP 档位解锁</h1>
 <p class="sub" id="cap">接口检测中…</p>
 <div class="card" id="sink">正在识别当前显示设备…</div>
+<div class="seg" id="laneSeg">
+  <button data-l="auto">自动检测</button>
+  <button data-l="2lane">2-lane (360)</button>
+  <button data-l="4lane">4-lane (644)</button>
+</div>
 <h2 class="ok" id="h1">可选档位（K Pad 可输出 · 绿色）</h2>
 <div class="grid" id="g1"></div>
 <h2 class="unavail" id="h2" style="display:none">不可选档位（超出 K Pad 输出上限 · 灰色）</h2>
@@ -48,10 +56,8 @@
 (function(){
   "use strict";
   var MOD = "/data/adb/modules/kpad_dp_modes";
-  // 根据 turner (MT8799/mt6991) mediatek-drm.ko 反汇编：2-lane HBR2 带宽计算上限 = 360 MHz
-  var KPAD_MAX_PCLK_MHZ = 360;
   var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink");
-  var busy = false, seq = 0, currentProfile = "native";
+  var busy = false, seq = 0, currentProfile = "native", maxPclk = 360, laneMode = "auto";
 
   function api(){ return window.ksu || window.kernelsu || window.KernelSU || null; }
   function show(t){ OUT.textContent = (t===undefined||t===null||t==="") ? "(无输出)" : String(t); }
@@ -75,6 +81,13 @@
     return src === "DTD" ? "原厂 DTD" : (src === "VIC" ? "CEA VIC" : "标准时序");
   }
 
+  function updateLaneSeg(){
+    var bs = document.querySelectorAll("button[data-l]");
+    for (var i=0;i<bs.length;i++){
+      bs[i].className = (bs[i].getAttribute("data-l") === laneMode) ? "active" : "";
+    }
+  }
+
   function renderModes(info){
     var g1 = document.getElementById("g1"), g2 = document.getElementById("g2");
     var h1 = document.getElementById("h1"), h2 = document.getElementById("h2");
@@ -84,7 +97,7 @@
     var hasDevice = info && (info.source === "live" || info.source === "cached");
     if (!hasDevice) {
       h1.textContent = "可选档位（K Pad 可输出 · 绿色）";
-      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会按设备规格自动区分绿色可选与灰色不可选档位。</div>';
+      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会按当前带宽上限自动区分绿色可选与灰色不可选档位。</div>';
       return;
     }
 
@@ -95,13 +108,13 @@
 
     var okList = [], badList = [];
     items.forEach(function(it){
-      if (it.mhz <= KPAD_MAX_PCLK_MHZ) okList.push(it);
+      if (it.mhz <= maxPclk) okList.push(it);
       else badList.push(it);
     });
 
-    h1.textContent = "可选档位（" + okList.length + " · K Pad 可输出）";
+    h1.textContent = "可选档位（" + okList.length + " · ≤ " + maxPclk + " MHz）";
     if (okList.length === 0) {
-      g1.innerHTML = '<div class="empty">当前设备没有 ≤ ' + KPAD_MAX_PCLK_MHZ + ' MHz 的可用档位。</div>';
+      g1.innerHTML = '<div class="empty">当前设备没有 ≤ ' + maxPclk + ' MHz 的可用档位。</div>';
     } else {
       okList.forEach(function(it){
         var b = document.createElement("button");
@@ -117,12 +130,12 @@
     if (badList.length > 0) {
       h2.style.display = "block";
       g2.style.display = "grid";
-      h2.textContent = "不可选档位（" + badList.length + " · 超出 " + KPAD_MAX_PCLK_MHZ + " MHz）";
+      h2.textContent = "不可选档位（" + badList.length + " · 超出 " + maxPclk + " MHz）";
       badList.forEach(function(it){
         var b = document.createElement("button");
         b.className = "unavail";
         b.disabled = true;
-        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + '</span><span><em class="badge gray">超出上限 · ' + srcLabel(it.src) + "</em></span></b><span>" + it.mhz + " MHz（超过 K Pad 2-lane HBR2 上限 " + KPAD_MAX_PCLK_MHZ + " MHz）</span>";
+        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + '</span><span><em class="badge gray">超出上限 · ' + srcLabel(it.src) + "</em></span></b><span>" + it.mhz + " MHz（超出当前上限 " + maxPclk + " MHz）</span>";
         g2.appendChild(b);
       });
     }
@@ -157,15 +170,20 @@
         return;
       }
       currentProfile = info.profile || "native";
+      maxPclk = info.max_pclk || 360;
+      laneMode = info.lane_mode || "auto";
+      updateLaneSeg();
+      var bwLbl = info.bw_src === "dmesg" ? "dmesg 实时" : (info.bw_src === "manual" ? "手动指定" : "默认 2-lane");
       var hasDevice = info.source === "live" || info.source === "cached";
       if (hasDevice) {
         var sl = info.source === "live" ? "实时读取" : "使用缓存";
         var namePart = info.name ? " · " + info.name : "";
         SINK.innerHTML = "<b>" + (info.fingerprint || "未知设备") + namePart + "</b><br>" +
           "来源：" + sl + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
-          (info.override ? "（覆盖中）" : "（未覆盖）");
+          (info.override ? "（覆盖中）" : "（未覆盖）") + "<br>" +
+          "带宽上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
       } else {
-        SINK.innerHTML = "未检测到外接显示设备 EDID（接入 HDMI/DP 后会自动读取）";
+        SINK.innerHTML = "未检测到外接显示设备 EDID · 带宽上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
       }
       renderModes(info);
     });
@@ -173,7 +191,7 @@
 
   function setBusy(v){
     busy = v;
-    var bs = document.querySelectorAll("button[data-p]");
+    var bs = document.querySelectorAll("button[data-p], button[data-l]");
     for (var i=0;i<bs.length;i++) bs[i].disabled = v;
   }
 
@@ -194,7 +212,18 @@
             function(e){ show("⚠️ " + e); setBusy(false); });
   }
 
+  function tapLane(l){
+    if (busy) return;
+    setBusy(true); show("切换带宽模式…");
+    sh("sh " + MOD + "/action.sh --lane " + l).then(function(t){
+      return loadInfo().then(function(){ return t; });
+    }).then(function(t){ show(t); setBusy(false); },
+            function(e){ show("⚠️ " + e); setBusy(false); });
+  }
+
   document.addEventListener("click", function(ev){
+    var bl = ev.target && ev.target.closest ? ev.target.closest("button[data-l]") : null;
+    if (bl && !bl.disabled) { tapLane(bl.getAttribute("data-l")); return; }
     var b = ev.target && ev.target.closest ? ev.target.closest("button[data-p]") : null;
     if (b && !b.disabled) tap(b.getAttribute("data-p"));
   });
