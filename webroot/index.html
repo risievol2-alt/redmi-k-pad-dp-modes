@@ -9,6 +9,8 @@
   body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:14px;background:#0d0d0f;color:#eaeaea}
   h1{font-size:17px;margin:0 0 4px}
   h2{font-size:13px;margin:16px 0 8px;color:#9aa0a6;font-weight:600}
+  h2.ok{color:#86efac}
+  h2.unavail{color:#71717a}
   .sub{font-size:12px;color:#9aa0a6;margin:0 0 8px}
   .card{padding:10px 12px;border-radius:12px;background:#161619;border:1px solid #2a2a2f;font-size:12px;line-height:1.6;margin-bottom:10px}
   .card b{color:#fff}
@@ -16,13 +18,16 @@
   button{padding:12px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#eee;font-size:14px;text-align:left;transition:border-color .15s,background .15s}
   button:active{background:#2c2c2e}
   button[disabled]{opacity:.45}
+  button.ok{border-color:#166534;background:#0f1f16}
+  button.ok:active{background:#153022}
   button.active{border-color:#3b82f6;background:#172236}
+  button.unavail{border-color:#27272a;background:#141416;color:#71717a;opacity:.65;cursor:not-allowed}
   button b{display:flex;justify-content:space-between;align-items:center;font-size:15px}
   button span{font-size:11px;color:#9aa0a6}
-  .badge{font-size:10px;padding:2px 6px;border-radius:999px;background:#1e3a5f;color:#93c5fd;font-weight:600}
-  .badge.dtd{background:#14532d;color:#86efac}
-  .badge.vic{background:#1e3a5f;color:#93c5fd}
-  .badge.std{background:#3f3f46;color:#e4e4e7}
+  button.unavail span{color:#52525b}
+  .badge{font-size:10px;padding:2px 6px;border-radius:999px;font-weight:600}
+  .badge.green{background:#14532d;color:#86efac}
+  .badge.gray{background:#27272a;color:#a1a1aa}
   .badge.cur{background:#1d4ed8;color:#dbeafe}
   .empty{padding:12px;border-radius:12px;background:#161619;border:1px dashed #333;font-size:12px;color:#9aa0a6}
   #out{margin-top:14px;padding:12px;border-radius:12px;background:#1a1a1d;font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;min-height:80px}
@@ -32,8 +37,10 @@
 <h1>K Pad DP 档位解锁</h1>
 <p class="sub" id="cap">接口检测中…</p>
 <div class="card" id="sink">正在识别当前显示设备…</div>
-<h2 id="h1">当前设备规格</h2>
+<h2 class="ok" id="h1">可选档位（K Pad 可输出 · 绿色）</h2>
 <div class="grid" id="g1"></div>
+<h2 class="unavail" id="h2" style="display:none">不可选档位（超出 K Pad 输出上限 · 灰色）</h2>
+<div class="grid" id="g2" style="display:none"></div>
 <h2>工具与恢复</h2>
 <div class="grid" id="g3"></div>
 <div id="out">就绪</div>
@@ -41,6 +48,8 @@
 (function(){
   "use strict";
   var MOD = "/data/adb/modules/kpad_dp_modes";
+  // 根据 turner (MT8799/mt6991) mediatek-drm.ko 反汇编：2-lane HBR2 带宽计算上限 = 360 MHz
+  var KPAD_MAX_PCLK_MHZ = 360;
   var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink");
   var busy = false, seq = 0, currentProfile = "native";
 
@@ -62,13 +71,20 @@
     });
   }
 
+  function srcLabel(src){
+    return src === "DTD" ? "原厂 DTD" : (src === "VIC" ? "CEA VIC" : "标准时序");
+  }
+
   function renderModes(info){
-    var g1 = document.getElementById("g1");
-    g1.innerHTML = "";
+    var g1 = document.getElementById("g1"), g2 = document.getElementById("g2");
+    var h1 = document.getElementById("h1"), h2 = document.getElementById("h2");
+    g1.innerHTML = ""; g2.innerHTML = "";
+    h2.style.display = "none"; g2.style.display = "none";
+
     var hasDevice = info && (info.source === "live" || info.source === "cached");
     if (!hasDevice) {
-      document.getElementById("h1").textContent = "当前设备规格";
-      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会原样列出该设备的全部规格。</div>';
+      h1.textContent = "可选档位（K Pad 可输出 · 绿色）";
+      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会按设备规格自动区分绿色可选与灰色不可选档位。</div>';
       return;
     }
 
@@ -77,23 +93,40 @@
       return (b.w*b.h - a.w*a.h) || (b.fps - a.fps);
     });
 
-    document.getElementById("h1").textContent = "当前设备规格（" + items.length + "）";
-    if (items.length === 0) {
-      g1.innerHTML = '<div class="empty">当前设备 EDID 未解析到可用时序。</div>';
-      return;
-    }
+    var okList = [], badList = [];
     items.forEach(function(it){
-      var b = document.createElement("button");
-      b.setAttribute("data-p", it.p);
-      if (it.p === currentProfile) b.className = "active";
-      var badges = "";
-      if (it.p === currentProfile) badges += '<em class="badge cur">当前</em> ';
-      var cls = it.src === "DTD" ? "dtd" : (it.src === "VIC" ? "vic" : "std");
-      var lbl = it.src === "DTD" ? "原厂 DTD" : (it.src === "VIC" ? "CEA VIC" : "标准时序");
-      badges += '<em class="badge ' + cls + '">' + lbl + '</em>';
-      b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz</span>";
-      g1.appendChild(b);
+      if (it.mhz <= KPAD_MAX_PCLK_MHZ) okList.push(it);
+      else badList.push(it);
     });
+
+    h1.textContent = "可选档位（" + okList.length + " · K Pad 可输出）";
+    if (okList.length === 0) {
+      g1.innerHTML = '<div class="empty">当前设备没有 ≤ ' + KPAD_MAX_PCLK_MHZ + ' MHz 的可用档位。</div>';
+    } else {
+      okList.forEach(function(it){
+        var b = document.createElement("button");
+        b.setAttribute("data-p", it.p);
+        b.className = (it.p === currentProfile) ? "active" : "ok";
+        var badges = (it.p === currentProfile ? '<em class="badge cur">当前</em> ' : '') +
+                     '<em class="badge green">可选 · ' + srcLabel(it.src) + '</em>';
+        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz</span>";
+        g1.appendChild(b);
+      });
+    }
+
+    if (badList.length > 0) {
+      h2.style.display = "block";
+      g2.style.display = "grid";
+      h2.textContent = "不可选档位（" + badList.length + " · 超出 " + KPAD_MAX_PCLK_MHZ + " MHz）";
+      badList.forEach(function(it){
+        var b = document.createElement("button");
+        b.className = "unavail";
+        b.disabled = true;
+        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + '</span><span><em class="badge gray">超出上限 · ' + srcLabel(it.src) + "</em></span></b><span>" + it.mhz + " MHz（超过 K Pad 2-lane HBR2 上限 " + KPAD_MAX_PCLK_MHZ + " MHz）</span>";
+        g2.appendChild(b);
+      });
+    }
+
     var nat = document.querySelector('button[data-p="native"]');
     if (nat) nat.className = (currentProfile === "native") ? "active" : "";
   }
@@ -126,10 +159,10 @@
       currentProfile = info.profile || "native";
       var hasDevice = info.source === "live" || info.source === "cached";
       if (hasDevice) {
-        var srcLabel = info.source === "live" ? "实时读取" : "使用缓存";
+        var sl = info.source === "live" ? "实时读取" : "使用缓存";
         var namePart = info.name ? " · " + info.name : "";
         SINK.innerHTML = "<b>" + (info.fingerprint || "未知设备") + namePart + "</b><br>" +
-          "来源：" + srcLabel + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
+          "来源：" + sl + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
           (info.override ? "（覆盖中）" : "（未覆盖）");
       } else {
         SINK.innerHTML = "未检测到外接显示设备 EDID（接入 HDMI/DP 后会自动读取）";
@@ -163,14 +196,14 @@
 
   document.addEventListener("click", function(ev){
     var b = ev.target && ev.target.closest ? ev.target.closest("button[data-p]") : null;
-    if (b) tap(b.getAttribute("data-p"));
+    if (b && !b.disabled) tap(b.getAttribute("data-p"));
   });
 
   renderExtra();
   renderModes(null);
   (function init(){
     var a = api();
-    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · 原样展示当前设备 EDID 全部规格 · 切换后拔插一次生效";
+    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · 绿色可选 / 灰色超出上限 · 切换后拔插一次生效";
     loadInfo().then(function(){ return sh("sh " + MOD + "/bin/status.sh"); }).then(function(t){ show(t); });
   })();
 })();

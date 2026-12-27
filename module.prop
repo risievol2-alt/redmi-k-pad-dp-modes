@@ -1,6 +1,6 @@
 id=kpad_dp_modes
 name=K Pad DP 档位解锁 (DP Mode Unlock)
-version=v1.5.0
-versionCode=10500
+version=v1.5.1
+versionCode=10501
 author=YG
 description=原样读取当前显示器/采集卡的真实 EDID，自动列出其全部规格（DTD / CEA VIC / 标准时序），不依赖固定模板，不改系统分区。
