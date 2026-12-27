@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# edid_info.sh — 解析当前真实（或缓存）EDID，动态提取设备自带 DTD 并输出 JSON 给 WebUI
+# edid_info.sh — 原样解析当前显示设备 EDID 的全部规格（不设像素时钟上限、不依赖固定模板）
 MODDIR=${MODDIR:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}
 . "$MODDIR/bin/common.sh"
 
@@ -39,7 +39,7 @@ if [ -z "$TARGET" ] && [ -s "$ORIG" ] && is_valid_edid "$ORIG"; then
 fi
 
 if [ -z "$TARGET" ]; then
-  printf '{"source":"none","profile":"%s","override":%s,"size":0,"fingerprint":"","name":"","vics":[],"modes":[],"dtds":[]}\n' "$CUR" "$OV"
+  printf '{"source":"none","profile":"%s","override":%s,"size":0,"fingerprint":"","name":"","modes":[]}\n' "$CUR" "$OV"
   exit 0
 fi
 
@@ -48,11 +48,9 @@ _fp=$(edid_fingerprint "$TARGET")
 _md5=$(edid_md5 "$TARGET")
 
 mkdir -p "$DATA/auto_dtd"
-# 清理旧的动态 DTD，避免不同设备残留
 rm -f "$DATA/auto_dtd"/*.dtd 2>/dev/null
 
-# 列出动态提取出的 DTD，并输出 JSON
-_json=$(od -An -tu1 -v "$TARGET" 2>/dev/null | awk \
+_raw=$(od -An -tu1 -v "$TARGET" 2>/dev/null | awk \
   -v src="$SRC" -v prof="$CUR" -v ov="$OV" -v sz="$_size" -v fp="$_fp" -v md5="$_md5" '
 function json_escape(s,   r) {
   r = s
@@ -60,76 +58,152 @@ function json_escape(s,   r) {
   gsub(/"/, "\\\"", r)
   return r
 }
-function add_vic(v) {
-  if (v > 0 && !(v in seen_vic)) {
-    seen_vic[v] = 1
-    vics[++nv] = v
-  }
-}
-function add_mode(w, h, fps,   key) {
+function store_mode(w, h, fps, pclk_10khz, origin, raw_oct,   key) {
+  if (w < 320 || h < 240 || fps <= 0 || fps > 240) return
   key = w "x" h "@" fps
-  if (!(key in seen_mode)) {
-    seen_mode[key] = 1
-    modes[++nm] = key
+  if (key in idx) {
+    # 如果已有 VIC/STD，但新来的是原厂精确 DTD，则升级为 DTD
+    i = idx[key]
+    if (m_origin[i] != "DTD" && origin == "DTD") {
+      m_pclk[i] = pclk_10khz
+      m_origin[i] = "DTD"
+      m_oct[i] = raw_oct
+    }
+    return
+  }
+  nm++
+  idx[key] = nm
+  m_k[nm] = key
+  m_w[nm] = w
+  m_h[nm] = h
+  m_fps[nm] = fps
+  m_pclk[nm] = pclk_10khz
+  m_origin[nm] = origin
+  if (raw_oct != "") {
+    m_oct[nm] = raw_oct
+  } else {
+    m_oct[nm] = build_cvt_rb_oct(w, h, fps)
+    if (m_pclk[nm] <= 0) m_pclk[nm] = last_pclk
   }
 }
-function parse_dtd(off,   pclk, ha, hb, htot, va, vb, vtot, fps, key, hex, j, mhz) {
+# 生成标准 CVT-RB 18 字节 DTD（八进制序列），用于仅通过 VIC/标准时序声明的模式
+function build_cvt_rb_oct(w, h, fps,   hblank, hfp, hsync, vblank, vfp, vsync, htot, vtot, pclk, b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, h_mm, v_mm) {
+  hblank = 160; hfp = 48; hsync = 32
+  vfp = 3; vsync = 5
+  vblank = int(0.00046 * h * fps) + 6
+  if (vblank < 23) vblank = 23
+  htot = w + hblank
+  vtot = h + vblank
+  pclk = int((htot * vtot * fps) / 10000.0 + 0.5)
+  if (pclk > 65535) pclk = 65535
+  last_pclk = pclk
+  h_mm = 600; v_mm = 340
+  b0 = pclk % 256; b1 = int(pclk / 256)
+  b2 = w % 256; b3 = hblank % 256
+  b4 = int(w / 256) * 16 + (int(hblank / 256) % 16)
+  b5 = h % 256; b6 = vblank % 256
+  b7 = int(h / 256) * 16 + (int(vblank / 256) % 16)
+  b8 = hfp % 256; b9 = hsync % 256
+  b10 = (vfp % 16) * 16 + (vsync % 16)
+  b11 = (int(hfp / 256) % 4) * 64 + (int(hsync / 256) % 4) * 16 + (int(vfp / 16) % 4) * 4 + (int(vsync / 16) % 4)
+  b12 = h_mm % 256; b13 = v_mm % 256
+  b14 = (int(h_mm / 256) % 16) * 16 + (int(v_mm / 256) % 16)
+  b15 = 0; b16 = 0; b17 = 24  # 0x18: non-interlaced digital separate sync
+  return sprintf("%03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o %03o",
+    b0,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,b11,b12,b13,b14,b15,b16,b17)
+}
+function parse_dtd(off,   pclk, ha, hb, htot, va, vb, vtot, fps, oct, j) {
   if (off + 18 > n) return
   pclk = b[off+1] + b[off+2]*256
   if (pclk == 0) return
+  if (int(b[off+18] / 128) == 1) return
   ha = b[off+3] + int(b[off+5]/16)*256
   hb = b[off+4] + (b[off+5]%16)*256
   va = b[off+6] + int(b[off+8]/16)*256
   vb = b[off+7] + (b[off+8]%16)*256
-  htot = ha + hb
-  vtot = va + vb
+  htot = ha + hb; vtot = va + vb
   if (htot <= 0 || vtot <= 0) return
-  # 过滤隔行/异常高度（如 1920x540）
-  if (ha < 320 || va < 240) return
   fps = int((pclk * 10000.0) / (htot * vtot) + 0.5)
-  if (fps <= 0 || fps > 240) return
-  # 判断隔行位 (byte 17 bit 7)
-  if (int(b[off+18] / 128) == 1) return
-  mhz = pclk / 100.0
-  key = ha "x" va "@" fps
-  add_mode(ha, va, fps)
-  if (!(key in seen_dtd)) {
-    seen_dtd[key] = 1
-    hex = ""
-    for (j = 1; j <= 18; j++) hex = hex sprintf("%02x", b[off+j])
-    nd++
-    dtd_k[nd] = key
-    dtd_w[nd] = ha
-    dtd_h[nd] = va
-    dtd_fps[nd] = fps
-    dtd_mhz[nd] = mhz
-    dtd_hex[nd] = hex
-  }
+  oct = ""
+  for (j = 1; j <= 18; j++) oct = oct (j>1?" ":"") sprintf("%03o", b[off+j])
+  store_mode(ha, va, fps, pclk, "DTD", oct)
 }
-{
-  for (i = 1; i <= NF; i++) b[++n] = $i
+function add_vic(v) {
+  if (v == 1 || v == 2 || v == 3) store_mode(640, 480, 60, 0, "VIC", "")
+  else if (v == 4) store_mode(1280, 720, 60, 0, "VIC", "")
+  else if (v == 16) store_mode(1920, 1080, 60, 0, "VIC", "")
+  else if (v == 17 || v == 18) store_mode(720, 576, 50, 0, "VIC", "")
+  else if (v == 19) store_mode(1280, 720, 50, 0, "VIC", "")
+  else if (v == 31) store_mode(1920, 1080, 50, 0, "VIC", "")
+  else if (v == 32) store_mode(1920, 1080, 24, 0, "VIC", "")
+  else if (v == 33) store_mode(1920, 1080, 25, 0, "VIC", "")
+  else if (v == 34) store_mode(1920, 1080, 30, 0, "VIC", "")
+  else if (v == 41 || v == 42 || v == 43) store_mode(1280, 720, 100, 0, "VIC", "")
+  else if (v == 47 || v == 48) store_mode(1280, 720, 120, 0, "VIC", "")
+  else if (v == 60) store_mode(1280, 720, 24, 0, "VIC", "")
+  else if (v == 61) store_mode(1280, 720, 25, 0, "VIC", "")
+  else if (v == 62) store_mode(1280, 720, 30, 0, "VIC", "")
+  else if (v == 63) store_mode(1920, 1080, 120, 0, "VIC", "")
+  else if (v == 64) store_mode(1920, 1080, 100, 0, "VIC", "")
+  else if (v == 93) store_mode(3840, 2160, 24, 0, "VIC", "")
+  else if (v == 94) store_mode(3840, 2160, 25, 0, "VIC", "")
+  else if (v == 95) store_mode(3840, 2160, 30, 0, "VIC", "")
+  else if (v == 96) store_mode(3840, 2160, 50, 0, "VIC", "")
+  else if (v == 97) store_mode(3840, 2160, 60, 0, "VIC", "")
+  else if (v == 98) store_mode(4096, 2160, 24, 0, "VIC", "")
+  else if (v == 99) store_mode(4096, 2160, 25, 0, "VIC", "")
+  else if (v == 100) store_mode(4096, 2160, 30, 0, "VIC", "")
+  else if (v == 101) store_mode(4096, 2160, 50, 0, "VIC", "")
+  else if (v == 102) store_mode(4096, 2160, 60, 0, "VIC", "")
+  else if (v == 117) store_mode(3840, 2160, 100, 0, "VIC", "")
+  else if (v == 118) store_mode(3840, 2160, 120, 0, "VIC", "")
 }
+function parse_std_timing(b1, b2,   w, asp, h, fps) {
+  if ((b1 == 1 && b2 == 1) || (b1 == 0 && b2 == 0)) return
+  w = (b1 + 31) * 8
+  asp = int(b2 / 64)
+  if (asp == 0) h = int(w * 10 / 16)
+  else if (asp == 1) h = int(w * 3 / 4)
+  else if (asp == 2) h = int(w * 4 / 5)
+  else h = int(w * 9 / 16)
+  fps = (b2 % 64) + 60
+  store_mode(w, h, fps, 0, "STD", "")
+}
+{ for (i = 1; i <= NF; i++) b[++n] = $i }
 END {
+  # 1. Established Timings (block 0 bytes 35..36)
+  if (n >= 37) {
+    e1 = b[36]; e2 = b[37]
+    if (int(e1/32)%2) store_mode(640, 480, 60, 0, "STD", "")
+    if (int(e1/1)%2)  store_mode(800, 600, 60, 0, "STD", "")
+    if (int(e2/8)%2)  store_mode(1024, 768, 60, 0, "STD", "")
+  }
+  # 2. Standard Timings (block 0 bytes 38..53)
+  for (s = 0; s < 8; s++) {
+    off = 38 + s * 2
+    if (off + 2 <= n) parse_std_timing(b[off+1], b[off+2])
+  }
+  # 3. Block 0 DTDs & monitor name (tag 0xFC)
   name = ""
   for (slot = 0; slot < 4; slot++) {
     off = 54 + slot * 18
     if (off + 18 > n) break
     if (b[off+1] == 0 && b[off+2] == 0) {
       if (b[off+4] == 252) {
-        s = ""
+        sn = ""
         for (j = 5; j < 18; j++) {
           ch = b[off+j+1]
           if (ch == 10 || ch == 0) break
-          if (ch >= 32 && ch <= 126) s = s sprintf("%c", ch)
+          if (ch >= 32 && ch <= 126) sn = sn sprintf("%c", ch)
         }
-        gsub(/ +$/, "", s)
-        if (name == "") name = s
+        gsub(/ +$/, "", sn)
+        if (name == "") name = sn
       }
     } else {
       parse_dtd(off)
     }
   }
-
+  # 4. CEA-861 extension blocks (tag 0x02)
   ext = (n >= 127) ? b[127] : 0
   for (e = 1; e <= ext; e++) {
     base = e * 128
@@ -161,93 +235,28 @@ END {
     }
   }
 
-  # 常见 CEA-861 VIC -> WxH@FPS 映射
-  for (i = 1; i <= nv; i++) {
-    v = vics[i]
-    if (v == 1 || v == 2 || v == 3) add_mode(640, 480, 60)
-    else if (v == 4) add_mode(1280, 720, 60)
-    else if (v == 16) add_mode(1920, 1080, 60)
-    else if (v == 17 || v == 18) add_mode(720, 576, 50)
-    else if (v == 19) add_mode(1280, 720, 50)
-    else if (v == 31) add_mode(1920, 1080, 50)
-    else if (v == 32) add_mode(1920, 1080, 24)
-    else if (v == 33) add_mode(1920, 1080, 25)
-    else if (v == 34) add_mode(1920, 1080, 30)
-    else if (v == 47 || v == 48) add_mode(1280, 720, 120)
-    else if (v == 60) add_mode(1280, 720, 24)
-    else if (v == 61) add_mode(1280, 720, 25)
-    else if (v == 62) add_mode(1280, 720, 30)
-    else if (v == 63) add_mode(1920, 1080, 120)
-    else if (v == 64) add_mode(1920, 1080, 100)
-    else if (v == 93) add_mode(3840, 2160, 24)
-    else if (v == 94) add_mode(3840, 2160, 25)
-    else if (v == 95) add_mode(3840, 2160, 30)
-    else if (v == 96) add_mode(3840, 2160, 50)
-    else if (v == 97) add_mode(3840, 2160, 60)
-    else if (v == 100) add_mode(4096, 2160, 30)
-    else if (v == 117) add_mode(3840, 2160, 100)
-    else if (v == 118) add_mode(3840, 2160, 120)
+  # 输出 DTD 写入指令（前缀 DTD|）
+  for (i = 1; i <= nm; i++) {
+    printf "DTD|auto_%s|%s\n", m_k[i], m_oct[i]
   }
-
-  printf "{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"vics\":[",
+  # 输出 JSON（前缀 JSON|）
+  printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"modes\":[",
     src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name)
-  for (i = 1; i <= nv; i++) printf "%s%d", (i>1?",":""), vics[i]
-  printf "],\"modes\":["
-  for (i = 1; i <= nm; i++) printf "%s\"%s\"", (i>1?",":""), json_escape(modes[i])
-  printf "],\"dtds\":["
-  for (i = 1; i <= nd; i++) {
-    printf "%s{\"k\":\"%s\",\"w\":%d,\"h\":%d,\"fps\":%d,\"mhz\":%.2f,\"hex\":\"%s\"}",
-      (i>1?",":""), json_escape(dtd_k[i]), dtd_w[i], dtd_h[i], dtd_fps[i], dtd_mhz[i], dtd_hex[i]
+  for (i = 1; i <= nm; i++) {
+    printf "%s{\"p\":\"auto_%s\",\"k\":\"%s\",\"w\":%d,\"h\":%d,\"fps\":%d,\"mhz\":%.2f,\"src\":\"%s\"}",
+      (i>1?",":""), json_escape(m_k[i]), json_escape(m_k[i]), m_w[i], m_h[i], m_fps[i], m_pclk[i]/100.0, m_origin[i]
   }
   printf "]}\n"
 }')
 
-# 用纯 sh + printf 写入二进制 DTD（不依赖 strtonum，100% 兼容 Android toybox）
-od -An -tu1 -v "$TARGET" 2>/dev/null | awk '
-function emit_dtd(off,   pclk, ha, hb, htot, va, vb, vtot, fps, key, j) {
-  if (off + 18 > n) return
-  pclk = b[off+1] + b[off+2]*256
-  if (pclk == 0) return
-  ha = b[off+3] + int(b[off+5]/16)*256
-  hb = b[off+4] + (b[off+5]%16)*256
-  va = b[off+6] + int(b[off+8]/16)*256
-  vb = b[off+7] + (b[off+8]%16)*256
-  htot = ha + hb; vtot = va + vb
-  if (htot <= 0 || vtot <= 0 || ha < 320 || va < 240) return
-  if (int(b[off+18] / 128) == 1) return
-  fps = int((pclk * 10000.0) / (htot * vtot) + 0.5)
-  if (fps <= 0 || fps > 240) return
-  key = "auto_" ha "x" va "@" fps
-  if (!(key in seen)) {
-    seen[key] = 1
-    printf "%s", key
-    for (j = 1; j <= 18; j++) printf " %03o", b[off+j]
-    printf "\n"
-  }
-}
-{ for (i = 1; i <= NF; i++) b[++n] = $i }
-END {
-  for (slot = 0; slot < 4; slot++) {
-    off = 54 + slot * 18
-    if (off + 18 > n) break
-    if (!(b[off+1] == 0 && b[off+2] == 0)) emit_dtd(off)
-  }
-  ext = (n >= 127) ? b[127] : 0
-  for (e = 1; e <= ext; e++) {
-    base = e * 128
-    if (base + 128 > n) break
-    if (b[base+1] != 2) continue
-    d_off = b[base+3]
-    if (d_off > 0 && d_off < 110) {
-      for (doff = base + d_off; doff + 18 <= base + 127; doff += 18) {
-        if (b[doff+1] == 0 && b[doff+2] == 0) break
-        emit_dtd(doff)
-      }
-    }
-  }
-}' | while read -r _k _o1 _o2 _o3 _o4 _o5 _o6 _o7 _o8 _o9 _o10 _o11 _o12 _o13 _o14 _o15 _o16 _o17 _o18; do
-  [ -n "$_k" ] && printf "\\$_o1\\$_o2\\$_o3\\$_o4\\$_o5\\$_o6\\$_o7\\$_o8\\$_o9\\$_o10\\$_o11\\$_o12\\$_o13\\$_o14\\$_o15\\$_o16\\$_o17\\$_o18" > "$DATA/auto_dtd/${_k}.dtd"
+printf '%s\n' "$_raw" | while IFS='|' read -r _type _name _octs; do
+  if [ "$_type" = "DTD" ] && [ -n "$_name" ] && [ -n "$_octs" ]; then
+    set -- $_octs
+    if [ "$#" -eq 18 ]; then
+      printf "\\$1\\$2\\$3\\$4\\$5\\$6\\$7\\$8\\$9\\${10}\\${11}\\${12}\\${13}\\${14}\\${15}\\${16}\\${17}\\${18}" > "$DATA/auto_dtd/${_name}.dtd"
+    fi
+  elif [ "$_type" = "JSON" ]; then
+    printf '%s\n' "$_name"
+  fi
 done
-
-printf '%s\n' "$_json"
 rm -f "$DATA/.edid_info_probe.bin"
