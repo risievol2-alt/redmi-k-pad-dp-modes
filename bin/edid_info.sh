@@ -72,6 +72,25 @@ esac
 SYNC_STATE=$(cat "$DATA/sync_refresh" 2>/dev/null)
 [ "$SYNC_STATE" = "on" ] || SYNC_STATE=off
 
+# 读取当前物理外接屏（TYPE_EXTERNAL）的实际输出分辨率与刷新率
+ACTIVE_MODE=""
+_dp_stat=$(cat "$DRM/status" 2>/dev/null)
+if [ "$_dp_stat" = "connected" ]; then
+  ACTIVE_MODE=$(dumpsys display 2>/dev/null | awk '
+    /DisplayDeviceInfo\{/ && /type EXTERNAL/ {
+      if (match($0, /[0-9]+ x [0-9]+/)) {
+        res = substr($0, RSTART, RLENGTH)
+        gsub(/ x /, "x", res)
+        if (match($0, /renderFrameRate [0-9.]+/)) {
+          fps = substr($0, RSTART+16, RLENGTH-16)
+          ifps = int(fps + 0.5)
+          print res "@" ifps
+          exit
+        }
+      }
+    }')
+fi
+
 _size=0; _fp=""; _md5=""
 if [ -n "$TARGET" ]; then
   _size=$(wc -c < "$TARGET" 2>/dev/null | tr -d ' ')
@@ -92,7 +111,7 @@ fi
 
 _raw=$(printf '%s\n' "$_od_in" | awk \
   -v src="$SRC" -v prof="$CUR" -v ov="$OV" -v sz="${_size:-0}" -v fp="$_fp" -v md5="$_md5" \
-  -v maxp="$MAX_PCLK" -v lmode="$LANE_MODE" -v bwsrc="$BW_SRC" -v syncs="$SYNC_STATE" '
+  -v maxp="$MAX_PCLK" -v lmode="$LANE_MODE" -v bwsrc="$BW_SRC" -v syncs="$SYNC_STATE" -v amode="$ACTIVE_MODE" '
 function json_escape(s,   r) {
   r = s
   gsub(/\\/, "\\\\", r)
@@ -380,8 +399,8 @@ END {
   for (i = 1; i <= nm; i++) if (m_oct[i] != "") printf "DTD|auto_%s|%s\n", m_k[i], m_oct[i]
   for (i = 1; i <= nk; i++) if (k_oct[i] != "") printf "DTD|kpad_%s|%s\n", k_k[i], k_oct[i]
 
-  printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"max_pclk\":%d,\"lane_mode\":\"%s\",\"bw_src\":\"%s\",\"sync_refresh\":\"%s\",\"modes\":[",
-    src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name), maxp, json_escape(lmode), json_escape(bwsrc), json_escape(syncs)
+  printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"max_pclk\":%d,\"lane_mode\":\"%s\",\"bw_src\":\"%s\",\"sync_refresh\":\"%s\",\"active_mode\":\"%s\",\"modes\":[",
+    src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name), maxp, json_escape(lmode), json_escape(bwsrc), json_escape(syncs), json_escape(amode)
   for (i = 1; i <= nm; i++) {
     printf "%s{\"p\":\"auto_%s\",\"k\":\"%s\",\"w\":%d,\"h\":%d,\"fps\":%d,\"mhz\":%.2f,\"src\":\"%s\"}",
       (i>1?",":""), json_escape(m_k[i]), json_escape(m_k[i]), m_w[i], m_h[i], m_fps[i], m_pclk[i]/100.0, m_origin[i]

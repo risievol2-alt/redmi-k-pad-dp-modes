@@ -69,7 +69,7 @@
   "use strict";
   var MOD = "/data/adb/modules/kpad_dp_modes";
   var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink"), SYNC_BTN = document.getElementById("syncBtn");
-  var busy = false, seq = 0, currentProfile = "native", maxPclk = 360, laneMode = "2lane", syncState = "off";
+  var busy = false, seq = 0, currentProfile = "native", activeMode = "", maxPclk = 360, laneMode = "2lane", syncState = "off";
 
   function api(){ return window.ksu || window.kernelsu || window.KernelSU || null; }
   function show(t){ OUT.textContent = (t===undefined||t===null||t==="") ? "(无输出)" : String(t); }
@@ -130,9 +130,11 @@
       kitems.forEach(function(it){
         var b = document.createElement("button");
         b.setAttribute("data-p", it.p);
-        b.className = (it.p === currentProfile) ? "active" : "ok";
+        var isCur = (it.p === currentProfile) || (currentProfile === "native" && activeMode && it.k === activeMode);
+        b.className = isCur ? "active" : "ok";
         var laneTag = it.mhz <= 360 ? "2/4-lane" : "需 4-lane";
-        var badges = (it.p === currentProfile ? '<em class="badge cur">当前</em> ' : '') +
+        var curLbl = (it.p === currentProfile) ? "当前" : "当前输出";
+        var badges = (isCur ? '<em class="badge cur">' + curLbl + '</em> ' : '') +
                      '<em class="badge green">' + laneTag + '</em>';
         b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz · CVT-RB v2</span>";
         g1.appendChild(b);
@@ -165,8 +167,10 @@
       okList.forEach(function(it){
         var b = document.createElement("button");
         b.setAttribute("data-p", it.p);
-        b.className = (it.p === currentProfile) ? "active" : "ok";
-        var badges = (it.p === currentProfile ? '<em class="badge cur">当前</em> ' : '') +
+        var isCur = (it.p === currentProfile) || (currentProfile === "native" && activeMode && it.k === activeMode);
+        b.className = isCur ? "active" : "ok";
+        var curLbl = (it.p === currentProfile) ? "当前" : "当前输出";
+        var badges = (isCur ? '<em class="badge cur">' + curLbl + '</em> ' : '') +
                      '<em class="badge green">可选 · ' + srcLabel(it.src) + '</em>';
         b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz</span>";
         g1.appendChild(b);
@@ -216,20 +220,22 @@
         return;
       }
       currentProfile = info.profile || "native";
+      activeMode = info.active_mode || "";
       maxPclk = info.max_pclk || 360;
       laneMode = info.lane_mode || "2lane";
       syncState = info.sync_refresh || "off";
       updateLaneSeg();
       updateSyncBtn();
       var bwLbl = info.bw_src === "dmesg" ? "dmesg 实时" : (info.bw_src === "kpad" ? "K Pad 本体模式" : (info.bw_src === "manual" ? "手动指定" : "默认 2-lane"));
+      var actTxt = activeMode ? activeMode.replace("x", "×").replace("@", " @") : "未连接";
       var hasDevice = info.source === "live" || info.source === "cached";
       if (hasDevice) {
         var sl = info.source === "live" ? "实时读取" : "使用缓存";
         var namePart = info.name ? " · " + info.name : "";
+        var ovTxt = info.override ? ("已覆盖：" + currentProfile) : "原厂默认（未覆盖）";
         SINK.innerHTML = "<b>" + (info.fingerprint || "未知设备") + namePart + "</b><br>" +
-          "来源：" + sl + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
-          (info.override ? "（覆盖中）" : "（未覆盖）") + "<br>" +
-          "上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）· 合成消隐：CVT-RB v2";
+          "实际输出：<b>" + actTxt + "</b> · " + ovTxt + "<br>" +
+          "来源：" + sl + " · " + info.size + " 字节 · 上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
       } else {
         SINK.innerHTML = "未检测到外接显示设备 EDID · 上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
       }
