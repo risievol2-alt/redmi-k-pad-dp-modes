@@ -3,7 +3,7 @@ SKIPUNZIP=0
 MODDIR=${MODPATH}
 DATA=/data/adb/kpad_dp_modes
 
-ui_print "- K Pad DP 档位解锁 v1.6.1（K Pad 栏放开至 644 MHz）"
+ui_print "- K Pad DP 档位解锁 v1.6.2（Bug 修复版）"
 mkdir -p "$DATA" "$DATA/bases" "$DATA/log"
 
 [ -s "$DATA/current_profile" ] || echo native > "$DATA/current_profile"

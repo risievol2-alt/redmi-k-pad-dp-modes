@@ -74,6 +74,10 @@ build() {
   esac
   DTD="$MODDIR/profiles/dtd/$1.dtd"
   [ -s "$DTD" ] || DTD="$DATA/auto_dtd/$1.dtd"
+  if [ ! -s "$DTD" ] && [ -f "$MODDIR/bin/edid_info.sh" ]; then
+    MODDIR="$MODDIR" sh "$MODDIR/bin/edid_info.sh" >/dev/null 2>&1
+    DTD="$DATA/auto_dtd/$1.dtd"
+  fi
   [ -s "$DTD" ] || return 1
   _dsz=$(wc -c < "$DTD" 2>/dev/null | tr -d ' ')
   [ "$_dsz" = "18" ] || return 1
@@ -97,7 +101,7 @@ echo "1" > "$DATA/override_active"
 echo "$_new_md5" > "$DATA/last_override_md5"
 echo "OK: 已切换到 $P （${_new_size} 字节, md5 $_new_md5）"
 echo "基准: $BASE_MSG"
-_fps=$(echo "$P" | awk -F'@' '{print $2}')
+_fps=$(echo "$P" | awk '{if (match($0, /@[0-9]+$/)) print substr($0, RSTART+1); else if (match($0, /p[0-9]+$/)) print substr($0, RSTART+1)}')
 if [ -n "$_fps" ] && [ -f "$MODDIR/bin/refresh_sync.sh" ]; then
   sh "$MODDIR/bin/refresh_sync.sh" apply "$_fps"
 fi

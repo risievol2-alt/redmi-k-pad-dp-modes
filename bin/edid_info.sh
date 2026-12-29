@@ -80,7 +80,9 @@ if [ -n "$TARGET" ]; then
 fi
 
 mkdir -p "$DATA/auto_dtd"
-rm -f "$DATA/auto_dtd"/*.dtd 2>/dev/null
+# 仅在读到有效 EDID 时清理旧的 auto_*.dtd，避免未插线打开 WebUI 时误删
+[ -n "$TARGET" ] && rm -f "$DATA/auto_dtd"/auto_*.dtd 2>/dev/null
+rm -f "$DATA/auto_dtd"/kpad_*.dtd 2>/dev/null
 
 # 若无外接 EDID，仍生成 kpad 本体可输出列表
 _od_in=""
@@ -119,20 +121,33 @@ function store_mode(w, h, fps, pclk_10khz, origin, raw_oct,   key, i) {
   m_origin[nm] = origin
   if (raw_oct != "") {
     m_oct[nm] = raw_oct
+  } else if (w <= 4095 && h <= 4095) {
+    _oct = build_cvt_rb2_oct(w, h, fps)
+    if (last_pclk_raw <= 65535) {
+      m_oct[nm] = _oct
+    } else {
+      m_oct[nm] = ""
+    }
+    if (m_pclk[nm] <= 0) m_pclk[nm] = last_pclk_raw
   } else {
-    m_oct[nm] = build_cvt_rb2_oct(w, h, fps)
-    if (m_pclk[nm] <= 0) m_pclk[nm] = last_pclk
+    m_oct[nm] = ""
   }
 }
 # CVT-RB v2 窄消隐（HBlank=80, HFP=8, HSync=32），直接内置省约 3% 带宽
-function build_cvt_rb2_oct(w, h, fps,   hblank, hfp, hsync, vblank, vfp, vsync, htot, vtot, pclk, b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, h_mm, v_mm) {
+# 精确 VESA CVT-RB v2 VBlank 公式：ceil((0.00046 * h * fps) / (1 - 0.00046 * fps))
+function build_cvt_rb2_oct(w, h, fps,   hblank, hfp, hsync, vblank, vfp, vsync, htot, vtot, denom, vf, pclk, b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, h_mm, v_mm) {
   hblank = 80; hfp = 8; hsync = 32
   vfp = 3; vsync = 8
-  vblank = int(0.00046 * h * fps) + 6
+  denom = 1.0 - 0.00046 * fps
+  if (denom <= 0.1) denom = 0.1
+  vf = (0.00046 * h * fps) / denom
+  vblank = int(vf)
+  if (vf > vblank) vblank++
   if (vblank < 23) vblank = 23
   htot = w + hblank
   vtot = h + vblank
   pclk = int((htot * vtot * fps) / 10000.0 + 0.5)
+  last_pclk_raw = pclk
   if (pclk > 65535) pclk = 65535
   last_pclk = pclk
   h_mm = 600; v_mm = 340
@@ -151,16 +166,18 @@ function build_cvt_rb2_oct(w, h, fps,   hblank, hfp, hsync, vblank, vfp, vsync, 
     b0,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,b11,b12,b13,b14,b15,b16,b17)
 }
 function add_kpad_mode(w, h, fps,   key, oct) {
+  if (w > 4095 || h > 4095) return
   key = w "x" h "@" fps
   if (key in kpad_seen) return
   oct = build_cvt_rb2_oct(w, h, fps)
+  if (last_pclk_raw > 65535) return
   kpad_seen[key] = 1
   nk++
   k_k[nk] = key
   k_w[nk] = w
   k_h[nk] = h
   k_fps[nk] = fps
-  k_pclk[nk] = last_pclk
+  k_pclk[nk] = last_pclk_raw
   k_oct[nk] = oct
 }
 function parse_dtd(off,   pclk, ha, hb, htot, va, vb, vtot, fps, oct, j) {
@@ -183,7 +200,7 @@ function parse_dtd(off,   pclk, ha, hb, htot, va, vb, vtot, fps, oct, j) {
 function parse_displayid_block(base,   pay_len, pos, endpos, btag, blen, off, desc_end, raw_pclk, pclk10k, opts, ha, hb, va, vb, htot, vtot, fps) {
   if (base + 6 > n) return
   pay_len = b[base+3]
-  if (pay_len <= 0 || base + 5 + pay_len > base + 128) pay_len = 121
+  if (pay_len <= 0 || base + 5 + pay_len > base + 126) pay_len = 121
   pos = base + 5
   endpos = base + 5 + pay_len
   while (pos + 3 <= endpos) {
@@ -360,8 +377,8 @@ END {
   add_kpad_mode(1280, 720, 60)
   add_kpad_mode(1280, 720, 50)
 
-  for (i = 1; i <= nm; i++) printf "DTD|auto_%s|%s\n", m_k[i], m_oct[i]
-  for (i = 1; i <= nk; i++) printf "DTD|kpad_%s|%s\n", k_k[i], k_oct[i]
+  for (i = 1; i <= nm; i++) if (m_oct[i] != "") printf "DTD|auto_%s|%s\n", m_k[i], m_oct[i]
+  for (i = 1; i <= nk; i++) if (k_oct[i] != "") printf "DTD|kpad_%s|%s\n", k_k[i], k_oct[i]
 
   printf "JSON|{\"source\":\"%s\",\"profile\":\"%s\",\"override\":%s,\"size\":%d,\"fingerprint\":\"%s\",\"md5\":\"%s\",\"name\":\"%s\",\"max_pclk\":%d,\"lane_mode\":\"%s\",\"bw_src\":\"%s\",\"sync_refresh\":\"%s\",\"modes\":[",
     src, json_escape(prof), ov, sz, json_escape(fp), json_escape(md5), json_escape(name), maxp, json_escape(lmode), json_escape(bwsrc), json_escape(syncs)

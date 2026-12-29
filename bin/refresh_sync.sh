@@ -62,7 +62,7 @@ case "$1" in
     echo "on" > "$STATE"
     save_backup
     CUR=$(cat "$DATA/current_profile" 2>/dev/null)
-    _fps=$(echo "$CUR" | awk -F'@' '{print $2}')
+    _fps=$(echo "$CUR" | awk '{if (match($0, /@[0-9]+$/)) print substr($0, RSTART+1); else if (match($0, /p[0-9]+$/)) print substr($0, RSTART+1)}')
     [ -n "$_fps" ] || _fps=60
     apply_for_fps "$_fps"
     ;;
