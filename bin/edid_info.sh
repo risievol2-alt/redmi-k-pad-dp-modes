@@ -51,7 +51,7 @@ case "$LANE_MODE" in
     BW_SRC="manual"
     ;;
   kpad)
-    MAX_PCLK=360
+    MAX_PCLK=644
     BW_SRC="kpad"
     ;;
   auto)
@@ -324,21 +324,32 @@ END {
     }
   }
 
-  # K Pad 本体可输出的全部档位（CVT-RB v2 窄消隐，不考虑显示器 EDID）
+  # K Pad 本体驱动可输出的全部档位（最高 644 MHz，CVT-RB v2 窄消隐，含 2-lane 与 4-lane 档位）
+  add_kpad_mode(4096, 2160, 60)
   add_kpad_mode(4096, 2160, 30)
+  add_kpad_mode(3840, 2160, 60)
+  add_kpad_mode(3840, 2160, 50)
   add_kpad_mode(3840, 2160, 30)
   add_kpad_mode(3840, 2160, 25)
   add_kpad_mode(3840, 2160, 24)
+  add_kpad_mode(3840, 1600, 60)
   add_kpad_mode(3840, 1600, 30)
+  add_kpad_mode(3840, 1080, 120)
   add_kpad_mode(3840, 1080, 60)
+  add_kpad_mode(3440, 1440, 60)
   add_kpad_mode(3440, 1440, 30)
+  add_kpad_mode(2560, 1600, 120)
   add_kpad_mode(2560, 1600, 60)
+  add_kpad_mode(2560, 1440, 144)
+  add_kpad_mode(2560, 1440, 120)
   add_kpad_mode(2560, 1440, 90)
   add_kpad_mode(2560, 1440, 60)
   add_kpad_mode(2560, 1440, 50)
   add_kpad_mode(2560, 1440, 30)
   add_kpad_mode(2560, 1080, 60)
   add_kpad_mode(1920, 1200, 60)
+  add_kpad_mode(1920, 1080, 240)
+  add_kpad_mode(1920, 1080, 165)
   add_kpad_mode(1920, 1080, 144)
   add_kpad_mode(1920, 1080, 120)
   add_kpad_mode(1920, 1080, 100)

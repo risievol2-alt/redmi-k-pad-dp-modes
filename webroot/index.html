@@ -122,18 +122,19 @@
       return;
     }
 
-    // 第 4 栏：K Pad 本体所有可输出档位（忽略外接设备 EDID 过滤，默认 CVT-RB v2）
+    // 第 4 栏：K Pad 本体驱动可输出的全部档位（最高 644 MHz，含 2-lane 与 4-lane，默认 CVT-RB v2）
     if (laneMode === "kpad") {
       var kitems = (info.kpad_modes || []).slice();
       kitems.sort(function(a, b){ return (b.w*b.h - a.w*a.h) || (b.fps - a.fps); });
-      h1.textContent = "K Pad 本体可输出档位（" + kitems.length + " · CVT-RB v2）";
+      h1.textContent = "K Pad 本体可输出档位（" + kitems.length + " · 最高 644 MHz）";
       kitems.forEach(function(it){
         var b = document.createElement("button");
         b.setAttribute("data-p", it.p);
         b.className = (it.p === currentProfile) ? "active" : "ok";
+        var laneTag = it.mhz <= 360 ? "2/4-lane" : "需 4-lane";
         var badges = (it.p === currentProfile ? '<em class="badge cur">当前</em> ' : '') +
-                     '<em class="badge green">CVT-RB v2</em>';
-        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz（以 K Pad 本体为主）</span>";
+                     '<em class="badge green">' + laneTag + '</em>';
+        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz · CVT-RB v2</span>";
         g1.appendChild(b);
       });
       var natk = document.querySelector('button[data-p="native"]');
