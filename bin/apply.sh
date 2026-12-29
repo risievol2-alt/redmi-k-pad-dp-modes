@@ -32,6 +32,7 @@ case "$P" in
     else
       echo "OK: 已恢复原厂 EDID（已清除覆盖）"
     fi
+    [ -f "$MODDIR/bin/refresh_sync.sh" ] && sh "$MODDIR/bin/refresh_sync.sh" restore
     echo "提示：拔插一次 HDMI 线生效（DP 只在热插拔时重读 EDID）"
     exit 0
     ;;
@@ -96,4 +97,8 @@ echo "1" > "$DATA/override_active"
 echo "$_new_md5" > "$DATA/last_override_md5"
 echo "OK: 已切换到 $P （${_new_size} 字节, md5 $_new_md5）"
 echo "基准: $BASE_MSG"
+_fps=$(echo "$P" | awk -F'@' '{print $2}')
+if [ -n "$_fps" ] && [ -f "$MODDIR/bin/refresh_sync.sh" ]; then
+  sh "$MODDIR/bin/refresh_sync.sh" apply "$_fps"
+fi
 echo "提示：拔插一次 HDMI 线生效（DP 只在热插拔时重读 EDID）"

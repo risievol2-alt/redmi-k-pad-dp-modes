@@ -14,9 +14,13 @@
   .sub{font-size:12px;color:#9aa0a6;margin:0 0 8px}
   .card{padding:10px 12px;border-radius:12px;background:#161619;border:1px solid #2a2a2f;font-size:12px;line-height:1.6;margin-bottom:8px}
   .card b{color:#fff}
-  .seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px}
-  .seg button{padding:8px 6px;border-radius:10px;text-align:center;font-size:12px;border:1px solid #333;background:#18181b;color:#a1a1aa}
+  .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+  .seg button{padding:8px 4px;border-radius:10px;text-align:center;font-size:11px;border:1px solid #333;background:#18181b;color:#a1a1aa}
   .seg button.active{border-color:#3b82f6;background:#172236;color:#dbeafe;font-weight:600}
+  .toggle-row{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:#161619;border:1px solid #2a2a2f;margin-bottom:10px;font-size:13px}
+  .toggle-row small{display:block;font-size:11px;color:#9aa0a6;margin-top:2px}
+  .toggle-btn{padding:6px 12px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid #3f3f46;background:#27272a;color:#a1a1aa;min-width:60px;text-align:center}
+  .toggle-btn.on{border-color:#166534;background:#14532d;color:#86efac}
   .grid{display:grid;gap:8px}
   button{padding:12px;border-radius:12px;border:1px solid #333;background:#1c1c1e;color:#eee;font-size:14px;text-align:left;transition:border-color .15s,background .15s}
   button:active{background:#2c2c2e}
@@ -42,12 +46,20 @@
 <div class="card" id="sink">正在识别当前显示设备…</div>
 <div class="seg" id="laneSeg">
   <button data-l="auto">自动检测</button>
-  <button data-l="2lane">2-lane (360)</button>
-  <button data-l="4lane">4-lane (644)</button>
+  <button data-l="2lane">2-lane</button>
+  <button data-l="4lane">4-lane</button>
+  <button data-l="kpad">K Pad</button>
 </div>
-<h2 class="ok" id="h1">可选档位（K Pad 可输出 · 绿色）</h2>
+<div class="toggle-row">
+  <div>
+    <b>内屏高刷对齐（无注入）</b>
+    <small>120/144Hz 时自动对齐内屏刷新率，减少掉帧</small>
+  </div>
+  <button class="toggle-btn" id="syncBtn" data-sync="toggle">关</button>
+</div>
+<h2 class="ok" id="h1">可选档位</h2>
 <div class="grid" id="g1"></div>
-<h2 class="unavail" id="h2" style="display:none">不可选档位（超出 K Pad 输出上限 · 灰色）</h2>
+<h2 class="unavail" id="h2" style="display:none">不可选档位</h2>
 <div class="grid" id="g2" style="display:none"></div>
 <h2>工具与恢复</h2>
 <div class="grid" id="g3"></div>
@@ -56,8 +68,8 @@
 (function(){
   "use strict";
   var MOD = "/data/adb/modules/kpad_dp_modes";
-  var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink");
-  var busy = false, seq = 0, currentProfile = "native", maxPclk = 360, laneMode = "auto";
+  var OUT = document.getElementById("out"), CAP = document.getElementById("cap"), SINK = document.getElementById("sink"), SYNC_BTN = document.getElementById("syncBtn");
+  var busy = false, seq = 0, currentProfile = "native", maxPclk = 360, laneMode = "2lane", syncState = "off";
 
   function api(){ return window.ksu || window.kernelsu || window.KernelSU || null; }
   function show(t){ OUT.textContent = (t===undefined||t===null||t==="") ? "(无输出)" : String(t); }
@@ -78,7 +90,11 @@
   }
 
   function srcLabel(src){
-    return src === "DTD" ? "原厂 DTD" : (src === "VIC" ? "CEA VIC" : "标准时序");
+    if (src === "DTD") return "原厂 DTD";
+    if (src === "DID") return "DisplayID";
+    if (src === "VIC") return "CEA VIC";
+    if (src === "RB2") return "CVT-RB v2";
+    return "标准时序";
   }
 
   function updateLaneSeg(){
@@ -88,23 +104,52 @@
     }
   }
 
+  function updateSyncBtn(){
+    var isOn = syncState === "on";
+    SYNC_BTN.className = "toggle-btn" + (isOn ? " on" : "");
+    SYNC_BTN.textContent = isOn ? "开" : "关";
+  }
+
   function renderModes(info){
     var g1 = document.getElementById("g1"), g2 = document.getElementById("g2");
     var h1 = document.getElementById("h1"), h2 = document.getElementById("h2");
     g1.innerHTML = ""; g2.innerHTML = "";
     h2.style.display = "none"; g2.style.display = "none";
 
-    var hasDevice = info && (info.source === "live" || info.source === "cached");
+    if (!info) {
+      h1.textContent = "可选档位";
+      g1.innerHTML = '<div class="empty">暂未解析到数据，请点「重新读取当前设备 EDID」。</div>';
+      return;
+    }
+
+    // 第 4 栏：K Pad 本体所有可输出档位（忽略外接设备 EDID 过滤，默认 CVT-RB v2）
+    if (laneMode === "kpad") {
+      var kitems = (info.kpad_modes || []).slice();
+      kitems.sort(function(a, b){ return (b.w*b.h - a.w*a.h) || (b.fps - a.fps); });
+      h1.textContent = "K Pad 本体可输出档位（" + kitems.length + " · CVT-RB v2）";
+      kitems.forEach(function(it){
+        var b = document.createElement("button");
+        b.setAttribute("data-p", it.p);
+        b.className = (it.p === currentProfile) ? "active" : "ok";
+        var badges = (it.p === currentProfile ? '<em class="badge cur">当前</em> ' : '') +
+                     '<em class="badge green">CVT-RB v2</em>';
+        b.innerHTML = "<b><span>" + it.w + "×" + it.h + " @" + it.fps + "</span><span>" + badges + "</span></b><span>" + it.mhz + " MHz（以 K Pad 本体为主）</span>";
+        g1.appendChild(b);
+      });
+      var natk = document.querySelector('button[data-p="native"]');
+      if (natk) natk.className = (currentProfile === "native") ? "active" : "";
+      return;
+    }
+
+    var hasDevice = info.source === "live" || info.source === "cached";
     if (!hasDevice) {
-      h1.textContent = "可选档位（K Pad 可输出 · 绿色）";
-      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。接入 HDMI/DP 后点「重新读取当前设备 EDID」，此处会按当前带宽上限自动区分绿色可选与灰色不可选档位。</div>';
+      h1.textContent = "可选档位";
+      g1.innerHTML = '<div class="empty">暂未检测到外接显示设备 EDID。可接入设备后点击「重新读取」，或切到第 4 栏「K Pad」查看本体档位。</div>';
       return;
     }
 
     var items = (info.modes || []).slice();
-    items.sort(function(a, b){
-      return (b.w*b.h - a.w*a.h) || (b.fps - a.fps);
-    });
+    items.sort(function(a, b){ return (b.w*b.h - a.w*a.h) || (b.fps - a.fps); });
 
     var okList = [], badList = [];
     items.forEach(function(it){
@@ -171,9 +216,11 @@
       }
       currentProfile = info.profile || "native";
       maxPclk = info.max_pclk || 360;
-      laneMode = info.lane_mode || "auto";
+      laneMode = info.lane_mode || "2lane";
+      syncState = info.sync_refresh || "off";
       updateLaneSeg();
-      var bwLbl = info.bw_src === "dmesg" ? "dmesg 实时" : (info.bw_src === "manual" ? "手动指定" : "默认 2-lane");
+      updateSyncBtn();
+      var bwLbl = info.bw_src === "dmesg" ? "dmesg 实时" : (info.bw_src === "kpad" ? "K Pad 本体模式" : (info.bw_src === "manual" ? "手动指定" : "默认 2-lane"));
       var hasDevice = info.source === "live" || info.source === "cached";
       if (hasDevice) {
         var sl = info.source === "live" ? "实时读取" : "使用缓存";
@@ -181,9 +228,9 @@
         SINK.innerHTML = "<b>" + (info.fingerprint || "未知设备") + namePart + "</b><br>" +
           "来源：" + sl + " · " + info.size + " 字节 · 当前档位：" + currentProfile +
           (info.override ? "（覆盖中）" : "（未覆盖）") + "<br>" +
-          "带宽上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
+          "上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）· 合成消隐：CVT-RB v2";
       } else {
-        SINK.innerHTML = "未检测到外接显示设备 EDID · 带宽上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
+        SINK.innerHTML = "未检测到外接显示设备 EDID · 上限：<b>" + maxPclk + " MHz</b>（" + bwLbl + "）";
       }
       renderModes(info);
     });
@@ -191,7 +238,7 @@
 
   function setBusy(v){
     busy = v;
-    var bs = document.querySelectorAll("button[data-p], button[data-l]");
+    var bs = document.querySelectorAll("button[data-p], button[data-l], button[data-sync]");
     for (var i=0;i<bs.length;i++) bs[i].disabled = v;
   }
 
@@ -214,14 +261,26 @@
 
   function tapLane(l){
     if (busy) return;
-    setBusy(true); show("切换带宽模式…");
+    setBusy(true); show("切换模式…");
     sh("sh " + MOD + "/action.sh --lane " + l).then(function(t){
       return loadInfo().then(function(){ return t; });
     }).then(function(t){ show(t); setBusy(false); },
             function(e){ show("⚠️ " + e); setBusy(false); });
   }
 
+  function tapSync(){
+    if (busy) return;
+    var next = syncState === "on" ? "off" : "on";
+    setBusy(true); show("切换内屏高刷对齐…");
+    sh("sh " + MOD + "/action.sh --sync " + next).then(function(t){
+      return loadInfo().then(function(){ return t; });
+    }).then(function(t){ show(t); setBusy(false); },
+            function(e){ show("⚠️ " + e); setBusy(false); });
+  }
+
   document.addEventListener("click", function(ev){
+    var bs = ev.target && ev.target.closest ? ev.target.closest("button[data-sync]") : null;
+    if (bs && !bs.disabled) { tapSync(); return; }
     var bl = ev.target && ev.target.closest ? ev.target.closest("button[data-l]") : null;
     if (bl && !bl.disabled) { tapLane(bl.getAttribute("data-l")); return; }
     var b = ev.target && ev.target.closest ? ev.target.closest("button[data-p]") : null;
@@ -232,7 +291,7 @@
   renderModes(null);
   (function init(){
     var a = api();
-    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · 绿色可选 / 灰色超出上限 · 切换后拔插一次生效";
+    CAP.textContent = "接口: " + (!a ? "无" : (typeof a.exec === "function" ? "exec 可用" : "exec 缺失")) + " · CVT-RB v2 · DisplayID · 切换后拔插一次生效";
     loadInfo().then(function(){ return sh("sh " + MOD + "/bin/status.sh"); }).then(function(t){ show(t); });
   })();
 })();

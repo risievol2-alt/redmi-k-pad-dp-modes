@@ -19,14 +19,26 @@ case "$1" in
     ;;
   --lane)
     case "$2" in
-      auto|2lane|4lane)
+      auto|2lane|4lane|kpad)
         mkdir -p "$DATA"
         echo "$2" > "$DATA/lane_mode"
-        echo "OK: 带宽检测模式已切换为 $2"
+        echo "OK: 显示/带宽模式已切换为 $2"
         exit 0
         ;;
       *)
-        echo "用法: action.sh --lane <auto|2lane|4lane>"
+        echo "用法: action.sh --lane <auto|2lane|4lane|kpad>"
+        exit 2
+        ;;
+    esac
+    ;;
+  --sync)
+    case "$2" in
+      on|off)
+        sh "$MODDIR/bin/refresh_sync.sh" "$2"
+        exit $?
+        ;;
+      *)
+        echo "用法: action.sh --sync <on|off>"
         exit 2
         ;;
     esac
